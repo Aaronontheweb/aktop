@@ -84,7 +84,9 @@ internal sealed record ReaderSet(
     public static ReaderSet Select()
     {
         if (OperatingSystem.IsLinux())
-            return Unavailable(); // Linux readers: #14
+            return new ReaderSet(
+                new Linux.LinuxPlatformReader(), new Linux.LinuxCpuReader(), new Linux.LinuxMemoryReader(),
+                new Linux.LinuxNetworkReader(), new Linux.LinuxVolumeReader(), new Linux.LinuxProcessReader());
 
         if (OperatingSystem.IsWindows())
             return Unavailable(); // Windows readers: #15
