@@ -1,7 +1,5 @@
 # Design note
 
-The app has no name yet, so the code uses the neutral `SystemMonitor`.
-
 A desktop system monitor for Windows, macOS and Linux. It runs Akka.NET 1.6 actors inside an Avalonia app: one process, no cluster, no database, no config. It is a teaching sample, so when two designs work, we take the one that is easier to read.
 
 ## The rule for what becomes an actor
