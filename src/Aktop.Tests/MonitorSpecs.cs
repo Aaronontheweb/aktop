@@ -6,7 +6,6 @@ using Akka.TestKit;
 using Aktop.Actors;
 using Aktop.Readers;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Aktop.Tests;
 
@@ -15,6 +14,8 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
     private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(30);
     private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(20);
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
+    // xunit v3 cancels this when a test times out or the run stops, so waits end promptly.
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
     private static readonly PollingOptions Fast = new()
     {
         Cpu = Poll, Memory = Poll, Network = Poll, Volume = Poll, Process = Poll,
@@ -54,7 +55,7 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
             var frame = await NextFrame(frame => frame.Cpu?.Cores.Any(core => core.Id == "restarted") == true);
             Assert.Null(frame.Cpu!.TotalPercent);
             Assert.Contains(frame.CpuHistory, point => point.Value == 25);
-        });
+        }, cancellationToken: Cancel);
 
         _readers.Cpu = () => new CpuCounters(new CpuTime(950, 1100), []);
         // The first reading after this step gets a rate. History also catches it if
@@ -81,7 +82,7 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
             _readers.ProcessList = () => [];
             return Gone.Instance;
         };
-        await watcher.ExpectTerminatedAsync(process, Wait);
+        await watcher.ExpectTerminatedAsync(process, Wait, cancellationToken: Cancel);
         await NextFrame(frame => frame.Processes.IsEmpty);
     }
 
@@ -103,7 +104,7 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         var newStart = FakeReaders.Start.AddMinutes(1);
         _readers.Process = _ => FakeReaders.ProcessSample(100, newStart, "replacement", 80, 1000);
 
-        await watcher.ExpectTerminatedAsync(original, Wait);
+        await watcher.ExpectTerminatedAsync(original, Wait, cancellationToken: Cancel);
         var row = Assert.Single((await NextFrame(frame => frame.Processes.Any(row => row.StartTime == newStart))).Processes);
         Assert.Null(row.CpuPercent);
         Assert.Null(row.ReadPerSecond);
@@ -141,7 +142,7 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         _readers.Process = _ => FakeReaders.ProcessSample(3, FakeReaders.Start, "recovered", 1);
         await NextFrame(frame => frame.Processes.Any(row => row.Name == "recovered"));
         Assert.Equal(process, await Resolve("/user/samplers/processes/42"));
-        await errors.ExpectNoMsgAsync(Poll * 3);
+        await errors.ExpectNoMsgAsync(Poll * 3, cancellationToken: Cancel);
     }
 
     [Theory]
@@ -177,8 +178,8 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
             Sys.ActorOf(Props.Create<VolumeScanner>(readers, readings.Ref, Fast));
         }
 
-        await readings.FishForMessageAsync(message => Row(message) is ("healthy", 50), Wait);
-        await readings.FishForMessageAsync(message => Row(message) is ("failing", 50), Wait);
+        await readings.FishForMessageAsync(message => Row(message) is ("healthy", 50), Wait, cancellationToken: Cancel);
+        await readings.FishForMessageAsync(message => Row(message) is ("failing", 50), Wait, cancellationToken: Cancel);
         await EventFilter.Exception<InvalidOperationException>("item read failed").ExpectOneAsync(async () =>
         {
             Volatile.Write(ref failNext, 1);
@@ -198,7 +199,7 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
                     Assert.Equal(50, rate);
                 return name == "checked";
             }, Wait);
-        });
+        }, cancellationToken: Cancel);
 
         int Read(bool failing)
         {
@@ -245,20 +246,20 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         Sys.ActorOf(Props.Create<CpuSampler>(readers, cpu.Ref, Poll));
         Sys.ActorOf(Props.Create<NetworkSampler>(readers, network.Ref, Poll));
 
-        Assert.Null((await cpu.ExpectMsgAsync<CpuUsage>(Wait)).TotalPercent);
-        var cpuRate = await cpu.ExpectMsgAsync<CpuUsage>(Wait);
+        Assert.Null((await cpu.ExpectMsgAsync<CpuUsage>(Wait, cancellationToken: Cancel)).TotalPercent);
+        var cpuRate = await cpu.ExpectMsgAsync<CpuUsage>(Wait, cancellationToken: Cancel);
         Assert.Equal(30, cpuRate.TotalPercent);
         Assert.Equal(50, Assert.Single(cpuRate.Cores).Percent);
-        var resetCpu = await cpu.ExpectMsgAsync<CpuUsage>(Wait);
+        var resetCpu = await cpu.ExpectMsgAsync<CpuUsage>(Wait, cancellationToken: Cancel);
         Assert.Null(resetCpu.TotalPercent);
         Assert.Null(Assert.Single(resetCpu.Cores).Percent);
 
-        Assert.Null((await network.ExpectMsgAsync<NetworkUsage>(Wait)).ReceivedPerSecond);
-        var networkRate = await network.ExpectMsgAsync<NetworkUsage>(Wait);
+        Assert.Null((await network.ExpectMsgAsync<NetworkUsage>(Wait, cancellationToken: Cancel)).ReceivedPerSecond);
+        var networkRate = await network.ExpectMsgAsync<NetworkUsage>(Wait, cancellationToken: Cancel);
         Assert.Equal(110, networkRate.ReceivedPerSecond);
         Assert.Equal(50, networkRate.SentPerSecond);
         Assert.Equal(new InterfaceUsage("eth", 100, 30), networkRate.Interfaces.Single(row => row.Id == "eth"));
-        var resetNetwork = await network.ExpectMsgAsync<NetworkUsage>(Wait);
+        var resetNetwork = await network.ExpectMsgAsync<NetworkUsage>(Wait, cancellationToken: Cancel);
         Assert.Null(resetNetwork.ReceivedPerSecond);
         Assert.Equal(new InterfaceUsage("eth", null, 10), Assert.Single(resetNetwork.Interfaces));
     }
@@ -281,14 +282,14 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         Sys.ActorOf(Props.Create<CpuSampler>(readers, cpu.Ref, Poll));
         Sys.ActorOf(Props.Create<NetworkSampler>(readers, network.Ref, Poll));
 
-        await cpu.ExpectMsgAsync<CpuUsage>(Wait);
-        var split = await cpu.ExpectMsgAsync<CpuUsage>(Wait);
+        await cpu.ExpectMsgAsync<CpuUsage>(Wait, cancellationToken: Cancel);
+        var split = await cpu.ExpectMsgAsync<CpuUsage>(Wait, cancellationToken: Cancel);
         Assert.Equal(50, split.TotalPercent);
         Assert.Equal(35, split.UserPercent);
         Assert.Equal(15, split.SystemPercent);
 
-        await network.ExpectMsgAsync<NetworkUsage>(Wait);
-        var totals = await network.ExpectMsgAsync<NetworkUsage>(Wait);
+        await network.ExpectMsgAsync<NetworkUsage>(Wait, cancellationToken: Cancel);
+        var totals = await network.ExpectMsgAsync<NetworkUsage>(Wait, cancellationToken: Cancel);
         Assert.Equal(100, totals.ReceivedPerSecond);
         Assert.Equal(20, totals.SentPerSecond);
         var eth = totals.Interfaces.Single(row => row.Id == "eth");
@@ -302,21 +303,21 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         var dashboard = Sys.ActorOf(Props.Create<Dashboard>(FrameInterval));
         ui.Send(dashboard, WindowReady.Instance);
         ui.Send(dashboard, new MemorySample(new MemoryReading(10, 100, null, null)));
-        var first = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
+        var first = await ui.ExpectMsgAsync<DashboardFrame>(Wait, cancellationToken: Cancel);
         Assert.Equal(10UL, first.Memory!.UsedBytes);
 
         ui.Send(dashboard, new MemorySample(new MemoryReading(20, 100, null, null)));
         ui.Send(dashboard, new MemorySample(new MemoryReading(30, 100, null, null)));
         ui.Send(dashboard, new FrameApplied(first.Sequence - 1));
-        await ui.ExpectNoMsgAsync(FrameInterval * 5);
+        await ui.ExpectNoMsgAsync(FrameInterval * 5, cancellationToken: Cancel);
 
         ui.Send(dashboard, new FrameApplied(first.Sequence));
-        var second = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
+        var second = await ui.ExpectMsgAsync<DashboardFrame>(Wait, cancellationToken: Cancel);
         Assert.Equal(first.Sequence + 1, second.Sequence);
         Assert.Equal(30UL, second.Memory!.UsedBytes);
         Assert.Equal(new double?[] { 10, 20, 30 }, second.MemoryHistory.Select(point => point.Value));
         ui.Send(dashboard, new FrameApplied(second.Sequence));
-        await ui.ExpectNoMsgAsync(FrameInterval * 5);
+        await ui.ExpectNoMsgAsync(FrameInterval * 5, cancellationToken: Cancel);
     }
 
     [Fact]
@@ -326,16 +327,16 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         var dashboard = Sys.ActorOf(Props.Create<Dashboard>(FrameInterval));
         ui.Send(dashboard, WindowReady.Instance);
         ui.Send(dashboard, new MemorySample(new MemoryReading(10, 100, null, null)));
-        var first = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
+        var first = await ui.ExpectMsgAsync<DashboardFrame>(Wait, cancellationToken: Cancel);
 
         ui.Send(dashboard, WindowHidden.Instance);
         ui.Send(dashboard, new FrameApplied(first.Sequence));
         ui.Send(dashboard, new MemorySample(new MemoryReading(20, 100, null, null)));
         ui.Send(dashboard, new MemorySample(new MemoryReading(30, 100, null, null)));
-        await ui.ExpectNoMsgAsync(FrameInterval * 5);
+        await ui.ExpectNoMsgAsync(FrameInterval * 5, cancellationToken: Cancel);
 
         ui.Send(dashboard, WindowShown.Instance);
-        var shown = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
+        var shown = await ui.ExpectMsgAsync<DashboardFrame>(Wait, cancellationToken: Cancel);
         Assert.Equal(first.Sequence + 1, shown.Sequence);
         Assert.Equal(new double?[] { 10, 20, 30 }, shown.MemoryHistory.Select(point => point.Value));
     }
@@ -346,11 +347,11 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         var ui = CreateTestProbe();
         var dashboard = Sys.ActorOf(Props.Create<Dashboard>(FrameInterval));
         ui.Send(dashboard, WindowReady.Instance);
-        var lost = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
+        var lost = await ui.ExpectMsgAsync<DashboardFrame>(Wait, cancellationToken: Cancel);
 
         // No ack for the first frame: the window actor restarted and says it is ready again.
         ui.Send(dashboard, WindowReady.Instance);
-        var next = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
+        var next = await ui.ExpectMsgAsync<DashboardFrame>(Wait, cancellationToken: Cancel);
         Assert.Equal(lost.Sequence + 1, next.Sequence);
     }
 
@@ -360,10 +361,10 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         var ui = CreateTestProbe();
         var dashboard = Sys.ActorOf(Props.Create<Dashboard>(FrameInterval));
         ui.Send(dashboard, new MemorySample(new MemoryReading(10, 100, null, null)));
-        await ui.ExpectNoMsgAsync(FrameInterval * 5);
+        await ui.ExpectNoMsgAsync(FrameInterval * 5, cancellationToken: Cancel);
 
         ui.Send(dashboard, WindowReady.Instance);
-        var first = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
+        var first = await ui.ExpectMsgAsync<DashboardFrame>(Wait, cancellationToken: Cancel);
         Assert.Equal(1, first.Sequence);
         Assert.Equal(10UL, first.Memory!.UsedBytes);
     }
@@ -387,29 +388,29 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
 
         try
         {
-            var (window, threadId) = await created.Task.WaitAsync(Wait);
+            var (window, threadId) = await created.Task.WaitAsync(Wait, cancellationToken: Cancel);
             try
             {
-                await dashboard.ExpectMsgAsync<WindowReady>(Wait);
+                await dashboard.ExpectMsgAsync<WindowReady>(Wait, cancellationToken: Cancel);
                 Assert.Equal(window, dashboard.LastSender);
 
                 var frame = new DashboardFrame(42, null, null, null, [], [], [], [], [], []);
                 dashboard.Send(window, frame);
-                Assert.Equal(new AppliedFrame(frame, threadId), await dashboard.ExpectMsgAsync<AppliedFrame>(Wait));
-                Assert.Equal(new FrameApplied(frame.Sequence), await dashboard.ExpectMsgAsync<FrameApplied>(Wait));
+                Assert.Equal(new AppliedFrame(frame, threadId), await dashboard.ExpectMsgAsync<AppliedFrame>(Wait, cancellationToken: Cancel));
+                Assert.Equal(new FrameApplied(frame.Sequence), await dashboard.ExpectMsgAsync<FrameApplied>(Wait, cancellationToken: Cancel));
                 Assert.Equal(window, dashboard.LastSender);
             }
             finally
             {
                 watcher.Watch(window);
                 Sys.Stop(window);
-                await watcher.ExpectTerminatedAsync(window, Wait);
+                await watcher.ExpectTerminatedAsync(window, Wait, cancellationToken: Cancel);
             }
         }
         finally
         {
             callbacks.CompleteAdding();
-            await ui.WaitAsync(Wait);
+            await ui.WaitAsync(Wait, cancellationToken: Cancel);
         }
     }
 

@@ -1,6 +1,5 @@
 using Aktop.Readers;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Aktop.Tests.MacOS;
 
