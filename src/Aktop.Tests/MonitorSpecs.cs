@@ -1,0 +1,304 @@
+using System.Diagnostics;
+using Akka.Actor;
+using Akka.Hosting;
+using Akka.TestKit;
+using Microsoft.Extensions.DependencyInjection;
+using Aktop.Actors;
+using Aktop.Readers;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace Aktop.Tests;
+
+public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKit.TestKit(output: output)
+{
+    private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(30);
+    private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(20);
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
+    private static readonly PollingOptions Fast = new()
+    {
+        Cpu = Poll, Memory = Poll, Network = Poll, Volume = Poll, Process = Poll,
+        ScanVolumes = Poll, ScanProcesses = Poll, Frame = FrameInterval
+    };
+
+    private readonly FakeReaders _readers = new();
+
+    protected override void ConfigureAkka(AkkaConfigurationBuilder builder, IServiceProvider provider)
+    {
+        var probe = new Lazy<IActorRef>(() => provider.GetRequiredService<IRequiredActor<TestProbe>>().ActorRef);
+        MonitorHost.Configure(builder, _readers.All, Fast, (frame, dashboard) => probe.Value.Tell(frame, dashboard));
+    }
+
+    [Fact]
+    public async Task Cpu_restarts_and_resumes_polling_with_the_dashboard_history_intact()
+    {
+        var count = 0;
+        _readers.Cpu = () =>
+        {
+            var n = (ulong)Interlocked.Increment(ref count);
+            return new CpuCounters(new CpuTime(n * 25, n * 100), []);
+        };
+        await NextFrame(frame => frame.Cpu?.TotalPercent == 25);
+
+        var cpu = await Resolve("/user/samplers/cpu");
+        var failed = 0;
+        await EventFilter.Exception<InvalidOperationException>("cpu read failed").ExpectOneAsync(async () =>
+        {
+            _readers.Cpu = () => Interlocked.Exchange(ref failed, 1) == 0
+                ? throw new InvalidOperationException("cpu read failed")
+                : new CpuCounters(new CpuTime(900, 1000), [new CoreTime("restarted", default)]);
+
+            var frame = await NextFrame(frame => frame.Cpu?.Cores.Any(core => core.Id == "restarted") == true);
+            Assert.Null(frame.Cpu!.TotalPercent);
+            Assert.Contains(frame.CpuHistory, point => point.Value == 25);
+        });
+
+        _readers.Cpu = () => new CpuCounters(new CpuTime(950, 1100), []);
+        // The first reading after this step gets a rate. History also catches it if
+        // another CPU reading arrives before the dashboard sends the next frame.
+        await NextFrame(frame => frame.CpuHistory.Any(point => point.Value == 50));
+        Assert.Equal(cpu, await Resolve("/user/samplers/cpu"));
+    }
+
+    [Fact]
+    public async Task An_exiting_process_stops_itself_and_its_row_is_removed()
+    {
+        _readers.Process = _ => FakeReaders.ProcessSample(1, FakeReaders.Start, "worker", 0);
+        _readers.ProcessList = () => [42];
+        await NextFrame(frame => frame.Processes.Any(row => row.Pid == 42));
+
+        var process = await Resolve("/user/samplers/processes/42");
+        var watcher = CreateTestProbe();
+        watcher.Watch(process);
+
+        // Leave the PID listed until after the actor has read it. Only the item read
+        // tells the child that it is gone.
+        _readers.Process = _ =>
+        {
+            _readers.ProcessList = () => [];
+            return null;
+        };
+        await watcher.ExpectTerminatedAsync(process, Wait);
+        await NextFrame(frame => frame.Processes.IsEmpty);
+    }
+
+    [Fact]
+    public async Task A_reused_pid_gets_a_new_actor_with_a_fresh_baseline()
+    {
+        var oldReads = 0;
+        _readers.Process = _ =>
+        {
+            var n = Interlocked.Increment(ref oldReads);
+            return FakeReaders.ProcessSample(n, FakeReaders.Start, "old", n / 2d);
+        };
+        _readers.ProcessList = () => [42];
+        await NextFrame(frame => frame.Processes.Any(row => row.CpuPercent == 50));
+
+        var original = await Resolve("/user/samplers/processes/42");
+        var watcher = CreateTestProbe();
+        watcher.Watch(original);
+        var newStart = FakeReaders.Start.AddMinutes(1);
+        _readers.Process = _ => FakeReaders.ProcessSample(100, newStart, "replacement", 80, 1000);
+
+        await watcher.ExpectTerminatedAsync(original, Wait);
+        var row = Assert.Single((await NextFrame(frame => frame.Processes.Any(row => row.StartTime == newStart))).Processes);
+        Assert.Null(row.CpuPercent);
+        Assert.Null(row.ReadPerSecond);
+        Assert.NotEqual(original, await Resolve("/user/samplers/processes/42"));
+
+        // A single advancing sample establishes the replacement's rate. Keep
+        // advancing on later reads so a frame can observe it at any poll boundary.
+        var newReads = 0;
+        _readers.Process = _ =>
+        {
+            var n = Interlocked.Increment(ref newReads);
+            return FakeReaders.ProcessSample(100 + n, newStart, "replacement", 80 + n / 4d, 1000 + (ulong)n * 60);
+        };
+        await NextFrame(frame => frame.Processes.Any(row => row.CpuPercent == 25 && row.ReadPerSecond == 60));
+    }
+
+    [Fact]
+    public async Task Denied_access_keeps_the_actor_and_reports_missing_metrics()
+    {
+        _readers.Process = _ => FakeReaders.ProcessSample(1, FakeReaders.Start, "worker", 0);
+        _readers.ProcessList = () => [42];
+        await NextFrame(frame => frame.Processes.Any(row => row.Name == "worker"));
+        var process = await Resolve("/user/samplers/processes/42");
+
+        var errors = CreateTestProbe();
+        Sys.EventStream.Subscribe(errors.Ref, typeof(Error));
+        _readers.Process = _ => FakeReaders.ProcessSample(2, null, null, null);
+        var row = Assert.Single((await NextFrame(frame => frame.Processes.Any(row => row.Name is null))).Processes);
+        Assert.Null(row.CpuPercent);
+        Assert.Null(row.MemoryBytes);
+        Assert.Null(row.ReadPerSecond);
+        Assert.Null(row.Owner);
+        Assert.Null(row.ThreadCount);
+
+        _readers.Process = _ => FakeReaders.ProcessSample(3, FakeReaders.Start, "recovered", 1);
+        await NextFrame(frame => frame.Processes.Any(row => row.Name == "recovered"));
+        Assert.Equal(process, await Resolve("/user/samplers/processes/42"));
+        await errors.ExpectNoMsgAsync(Poll * 3);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_failing_process_or_volume_restarts_without_resetting_its_siblings(bool processes)
+    {
+        var readers = new FakeReaders();
+        var readings = CreateTestProbe();
+        var healthyReads = 0;
+        var failingReads = 0;
+        var failNext = 0;
+        var checkSibling = 0;
+        if (processes)
+        {
+            readers.ProcessList = () => [1, 2];
+            readers.Process = pid =>
+            {
+                var n = Read(pid == 1);
+                return FakeReaders.ProcessSample(n, FakeReaders.Start, Label(pid == 1), n / 2d, (ulong)n * 50);
+            };
+            Sys.ActorOf(Props.Create<ProcessScanner>(readers, readings.Ref, Fast));
+        }
+        else
+        {
+            readers.VolumeList = () => ["one", "two"];
+            readers.Volume = id =>
+            {
+                var n = Read(id == "one");
+                return new VolumeCounters(TimeSpan.FromSeconds(n), id, Label(id == "one"), null, null,
+                    (ulong)n * 50, null, null);
+            };
+            Sys.ActorOf(Props.Create<VolumeScanner>(readers, readings.Ref, Fast));
+        }
+
+        await readings.FishForMessageAsync(message => Row(message) is ("healthy", 50), Wait);
+        await readings.FishForMessageAsync(message => Row(message) is ("failing", 50), Wait);
+        await EventFilter.Exception<InvalidOperationException>("item read failed").ExpectOneAsync(async () =>
+        {
+            Volatile.Write(ref failNext, 1);
+            await readings.FishForMessageAsync(message =>
+            {
+                var (name, rate) = Row(message);
+                if (name == "healthy")
+                    Assert.Equal(50, rate);
+                return name == "restarted" && rate is null;
+            }, Wait);
+
+            Volatile.Write(ref checkSibling, 1);
+            await readings.FishForMessageAsync(message =>
+            {
+                var (name, rate) = Row(message);
+                if (name is "healthy" or "checked")
+                    Assert.Equal(50, rate);
+                return name == "checked";
+            }, Wait);
+        });
+
+        int Read(bool failing)
+        {
+            if (!failing)
+                return Interlocked.Increment(ref healthyReads);
+            if (Interlocked.CompareExchange(ref failNext, 2, 1) == 1)
+                throw new InvalidOperationException("item read failed");
+            return Interlocked.Increment(ref failingReads);
+        }
+
+        string Label(bool failing) => failing
+            ? Volatile.Read(ref failNext) == 2 ? "restarted" : "failing"
+            : Volatile.Read(ref checkSibling) == 1 ? "checked" : "healthy";
+
+        static (string? Name, double? Rate) Row(object message) => message switch
+        {
+            ProcessUsage row => (row.Name, row.ReadPerSecond),
+            VolumeUsage row => (row.Name, row.ReadPerSecond),
+            _ => default
+        };
+    }
+
+    [Fact]
+    public async Task Cpu_and_network_rates_use_counter_deltas_and_discard_resets()
+    {
+        var readers = new FakeReaders();
+        var cpu = CreateTestProbe();
+        var network = CreateTestProbe();
+        var cpuReads = 0;
+        var networkReads = 0;
+        readers.Cpu = () => Interlocked.Increment(ref cpuReads) switch
+        {
+            1 => new CpuCounters(new CpuTime(100, 400), [new CoreTime("0", new CpuTime(50, 200))]),
+            2 => new CpuCounters(new CpuTime(160, 600), [new CoreTime("0", new CpuTime(100, 300))]),
+            _ => new CpuCounters(new CpuTime(0, 10), [new CoreTime("0", new CpuTime(0, 5))])
+        };
+        readers.Network = () => Interlocked.Increment(ref networkReads) switch
+        {
+            1 => new NetworkCounters(TimeSpan.FromSeconds(1), [new("eth", 100, 40), new("wifi", 30, 60)]),
+            2 => new NetworkCounters(TimeSpan.FromSeconds(3), [new("wifi", 50, 100), new("eth", 300, 100)]),
+            _ => new NetworkCounters(TimeSpan.FromSeconds(5), [new("eth", 0, 120)])
+        };
+
+        Sys.ActorOf(Props.Create<CpuSampler>(readers, cpu.Ref, Poll));
+        Sys.ActorOf(Props.Create<NetworkSampler>(readers, network.Ref, Poll));
+
+        Assert.Null((await cpu.ExpectMsgAsync<CpuUsage>(Wait)).TotalPercent);
+        var cpuRate = await cpu.ExpectMsgAsync<CpuUsage>(Wait);
+        Assert.Equal(30, cpuRate.TotalPercent);
+        Assert.Equal(50, Assert.Single(cpuRate.Cores).Percent);
+        var resetCpu = await cpu.ExpectMsgAsync<CpuUsage>(Wait);
+        Assert.Null(resetCpu.TotalPercent);
+        Assert.Null(Assert.Single(resetCpu.Cores).Percent);
+
+        Assert.Null((await network.ExpectMsgAsync<NetworkUsage>(Wait)).ReceivedPerSecond);
+        var networkRate = await network.ExpectMsgAsync<NetworkUsage>(Wait);
+        Assert.Equal(110, networkRate.ReceivedPerSecond);
+        Assert.Equal(50, networkRate.SentPerSecond);
+        Assert.Equal(new InterfaceUsage("eth", 100, 30), networkRate.Interfaces.Single(row => row.Id == "eth"));
+        var resetNetwork = await network.ExpectMsgAsync<NetworkUsage>(Wait);
+        Assert.Null(resetNetwork.ReceivedPerSecond);
+        Assert.Equal(new InterfaceUsage("eth", null, 10), Assert.Single(resetNetwork.Interfaces));
+    }
+
+    [Fact]
+    public async Task The_next_frame_waits_for_its_ack_and_contains_the_latest_values()
+    {
+        var ui = CreateTestProbe();
+        Action<DashboardFrame, IActorRef> postFrame = (frame, sender) => ui.Ref.Tell(frame, sender);
+        var dashboard = Sys.ActorOf(Props.Create<Dashboard>(FrameInterval, postFrame));
+        ui.Send(dashboard, new MemoryReading(10, 100, null, null));
+        var first = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
+        Assert.Equal(10UL, first.Memory!.UsedBytes);
+
+        ui.Send(dashboard, new MemoryReading(20, 100, null, null));
+        ui.Send(dashboard, new MemoryReading(30, 100, null, null));
+        ui.Send(dashboard, new FrameApplied(first.Sequence - 1));
+        await ui.ExpectNoMsgAsync(FrameInterval * 5);
+
+        ui.Send(dashboard, new FrameApplied(first.Sequence));
+        var second = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
+        Assert.Equal(first.Sequence + 1, second.Sequence);
+        Assert.Equal(30UL, second.Memory!.UsedBytes);
+        Assert.Equal(new double?[] { 10, 20, 30 }, second.MemoryHistory.Select(point => point.Value));
+        ui.Send(dashboard, new FrameApplied(second.Sequence));
+        await ui.ExpectNoMsgAsync(FrameInterval * 5);
+    }
+
+    private async Task<DashboardFrame> NextFrame(Func<DashboardFrame, bool> matches)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var remaining = Wait;
+        while (remaining > TimeSpan.Zero)
+        {
+            var frame = await ExpectMsgAsync<DashboardFrame>(remaining);
+            LastSender.Tell(new FrameApplied(frame.Sequence));
+            if (matches(frame))
+                return frame;
+            remaining = Wait - Stopwatch.GetElapsedTime(started);
+        }
+
+        throw new TimeoutException("The expected dashboard frame did not arrive.");
+    }
+
+    private Task<IActorRef> Resolve(string path) => Sys.ActorSelection(path).ResolveOne(Wait);
+}

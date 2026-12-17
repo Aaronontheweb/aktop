@@ -1,0 +1,164 @@
+using System.Collections.Immutable;
+using Akka.Actor;
+using Aktop.Readers;
+
+namespace Aktop.Actors;
+
+internal sealed record CpuUsage(double? TotalPercent, ImmutableArray<CoreUsage> Cores);
+internal readonly record struct CoreUsage(string Id, double? Percent);
+internal sealed record NetworkUsage(
+    double? ReceivedPerSecond, double? SentPerSecond, ImmutableArray<InterfaceUsage> Interfaces);
+internal readonly record struct InterfaceUsage(string Id, double? ReceivedPerSecond, double? SentPerSecond);
+internal sealed record VolumeUsage(
+    string Id, string? Name, ulong? UsedBytes, ulong? TotalBytes,
+    double? ReadPerSecond, double? WrittenPerSecond, double? BusyPercent);
+internal sealed record ProcessUsage(
+    int Pid, DateTimeOffset? StartTime, string? Name, string? Owner, int? ThreadCount, ulong? MemoryBytes,
+    double? CpuPercent, double? ReadPerSecond, double? WrittenPerSecond);
+
+internal sealed class CpuSampler(ICpuReader reader, IActorRef dashboard, TimeSpan interval) : PollingActor(interval)
+{
+    private CpuTime _previousTotal;
+    private Dictionary<string, CpuTime> _previousCores = new();
+
+    protected override bool Read()
+    {
+        var reading = reader.Read();
+        var cores = ImmutableArray.CreateBuilder<CoreUsage>(reading.Cores.Length);
+        foreach (var core in reading.Cores)
+            cores.Add(new CoreUsage(core.Id, Percent(core.Time, _previousCores.GetValueOrDefault(core.Id))));
+
+        dashboard.Tell(new CpuUsage(Percent(reading.Total, _previousTotal), cores.MoveToImmutable()));
+        _previousTotal = reading.Total;
+        _previousCores = reading.Cores.ToDictionary(core => core.Id, core => core.Time);
+        return true;
+    }
+
+    private static double? Percent(CpuTime current, CpuTime previous)
+    {
+        var busy = Rates.Delta(current.Busy, previous.Busy);
+        var total = Rates.Delta(current.Total, previous.Total);
+        return total > 0 && busy <= total ? 100 * busy / total : null;
+    }
+}
+
+internal sealed class MemorySampler(IMemoryReader reader, IActorRef dashboard, TimeSpan interval) : PollingActor(interval)
+{
+    protected override bool Read()
+    {
+        dashboard.Tell(reader.Read());
+        return true;
+    }
+}
+
+internal sealed class NetworkSampler(INetworkReader reader, IActorRef dashboard, TimeSpan interval) : PollingActor(interval)
+{
+    private TimeSpan _previousTimestamp;
+    private Dictionary<string, InterfaceCounters> _previousInterfaces = new();
+
+    protected override bool Read()
+    {
+        var reading = reader.Read();
+        var elapsed = reading.Timestamp - _previousTimestamp;
+        var interfaces = ImmutableArray.CreateBuilder<InterfaceUsage>(reading.Interfaces.Length);
+        double? received = reading.Interfaces.IsEmpty ? null : 0;
+        double? sent = reading.Interfaces.IsEmpty ? null : 0;
+
+        foreach (var current in reading.Interfaces)
+        {
+            var previous = _previousInterfaces.GetValueOrDefault(current.Id);
+            var row = new InterfaceUsage(current.Id,
+                Rates.PerSecond(current.ReceivedBytes, previous.ReceivedBytes, elapsed),
+                Rates.PerSecond(current.SentBytes, previous.SentBytes, elapsed));
+
+            interfaces.Add(row);
+            received += row.ReceivedPerSecond;
+            sent += row.SentPerSecond;
+        }
+
+        dashboard.Tell(new NetworkUsage(received, sent, interfaces.MoveToImmutable()));
+        _previousInterfaces = reading.Interfaces.ToDictionary(row => row.Id);
+        _previousTimestamp = reading.Timestamp;
+        return true;
+    }
+}
+
+internal sealed class VolumeSampler(
+    IVolumeReader reader, string id, IActorRef dashboard, TimeSpan interval)
+    : PollingActor(interval)
+{
+    // A restarted actor learns these again from its next read.
+    private string? _instanceId;
+    private VolumeCounters? _previous;
+
+    protected override bool Read()
+    {
+        var reading = reader.ReadVolume(id);
+        if (reading is null)
+            return false;
+
+        // Same path, different volume: this one is gone. The scanner starts a new actor.
+        if (_instanceId is { } known && reading.InstanceId is { } current && known != current)
+            return false;
+
+        _instanceId ??= reading.InstanceId;
+
+        var elapsed = reading.Timestamp - (_previous?.Timestamp ?? reading.Timestamp);
+        dashboard.Tell(new VolumeUsage(id, reading.Name, reading.UsedBytes, reading.TotalBytes,
+            Rates.PerSecond(reading.ReadBytes, _previous?.ReadBytes, elapsed),
+            Rates.PerSecond(reading.WrittenBytes, _previous?.WrittenBytes, elapsed),
+            Rates.TimePercent(reading.BusyTime, _previous?.BusyTime, elapsed)));
+
+        _previous = reading;
+        return true;
+    }
+}
+
+internal sealed class ProcessSampler(
+    IProcessReader reader, int pid, IActorRef dashboard, TimeSpan interval)
+    : PollingActor(interval, TimeSpan.FromTicks(Random.Shared.NextInt64(1, interval.Ticks + 1)))
+{
+    // A restarted actor learns these again from its next read.
+    private DateTimeOffset? _startTime;
+    private ProcessCounters? _previous;
+
+    protected override bool Read()
+    {
+        var reading = reader.ReadProcess(pid);
+        if (reading is null)
+            return false;
+
+        // Same PID, different start time: the OS reused the PID. The scanner starts a new actor.
+        if (_startTime is { } known && reading.StartTime is { } current && known != current)
+            return false;
+
+        _startTime ??= reading.StartTime;
+
+        var elapsed = reading.StartTime.HasValue && _previous is { } previous
+            ? reading.Timestamp - previous.Timestamp
+            : TimeSpan.Zero;
+        dashboard.Tell(new ProcessUsage(pid, reading.StartTime, reading.Name, reading.Owner, reading.ThreadCount,
+            reading.MemoryBytes,
+            Rates.TimePercent(reading.CpuTime, _previous?.CpuTime, elapsed),
+            Rates.PerSecond(reading.ReadBytes, _previous?.ReadBytes, elapsed),
+            Rates.PerSecond(reading.WrittenBytes, _previous?.WrittenBytes, elapsed)));
+
+        // Without a start time the next reading cannot be paired safely with this one.
+        _previous = reading.StartTime.HasValue ? reading : null;
+        return true;
+    }
+}
+
+internal static class Rates
+{
+    public static double? Delta(ulong? current, ulong? previous) =>
+        current is { } now && previous is { } before && now >= before ? now - before : null;
+
+    public static double? PerSecond(ulong? current, ulong? previous, TimeSpan elapsed) =>
+        elapsed > TimeSpan.Zero ? Delta(current, previous) / elapsed.TotalSeconds : null;
+
+    public static double? TimePercent(TimeSpan? current, TimeSpan? previous, TimeSpan elapsed) =>
+        elapsed > TimeSpan.Zero && current is { } now && previous is { } before && now >= before
+            ? (now - before) / elapsed * 100
+            : null;
+}

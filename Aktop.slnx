@@ -6,4 +6,6 @@
     <File Path="NuGet.Config" />
     <File Path="README.md" />
   </Folder>
+  <Project Path="src/Aktop/Aktop.csproj" />
+  <Project Path="src/Aktop.Tests/Aktop.Tests.csproj" />
 </Solution>

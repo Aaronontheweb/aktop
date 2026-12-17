@@ -1,0 +1,31 @@
+using System.Collections.Immutable;
+using Aktop.Readers;
+
+namespace Aktop.Tests;
+
+internal sealed class FakeReaders : ICpuReader, IMemoryReader, INetworkReader, IVolumeReader, IProcessReader
+{
+    public static readonly DateTimeOffset Start = DateTimeOffset.UnixEpoch;
+
+    public volatile Func<CpuCounters> Cpu = () => new(default, []);
+    public volatile Func<NetworkCounters> Network = () => new(default, []);
+    public volatile Func<ImmutableArray<string>> VolumeList = () => [];
+    public volatile Func<ImmutableArray<int>> ProcessList = () => [];
+    public volatile Func<string, VolumeCounters?> Volume = _ => null;
+    public volatile Func<int, ProcessCounters?> Process = _ => null;
+
+    public ReaderSet All => new(this, this, this, this, this);
+
+    CpuCounters ICpuReader.Read() => Cpu();
+    NetworkCounters INetworkReader.Read() => Network();
+    MemoryReading IMemoryReader.Read() => new(null, null, null, null);
+    public ImmutableArray<string> ListVolumes() => VolumeList();
+    public VolumeCounters? ReadVolume(string id) => Volume(id);
+    public ImmutableArray<int> ListProcesses() => ProcessList();
+    public ProcessCounters? ReadProcess(int pid) => Process(pid);
+
+    public static ProcessCounters ProcessSample(double seconds, DateTimeOffset? startTime, string? name,
+        double? cpuSeconds, ulong? readBytes = null) =>
+        new(TimeSpan.FromSeconds(seconds), startTime, name, null, null,
+            cpuSeconds.HasValue ? TimeSpan.FromSeconds(cpuSeconds.Value) : null, null, readBytes, null);
+}
