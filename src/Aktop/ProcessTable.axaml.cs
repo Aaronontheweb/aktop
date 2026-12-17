@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using Aktop.Actors;
+using Aktop.Readers;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -61,7 +62,7 @@ internal sealed partial class ProcessTable : UserControl
         if (ShowUnavailableNotice && _unavailable != frame.UnavailableProcesses)
         {
             _unavailable = frame.UnavailableProcesses;
-            Notice.IsVisible = _unavailable > 0;
+            NoticeRow.IsVisible = Notice.IsVisible = _unavailable > 0;
             Notice.Text = _unavailable == 1
                 ? "1 process belongs to another user. macOS hides its use without admin rights."
                 : $"{_unavailable:N0} processes belong to other users. macOS hides their use without admin rights.";
@@ -107,6 +108,12 @@ internal sealed partial class ProcessTable : UserControl
         var scroll = Rows.FindDescendantOfType<ScrollViewer>();
         scroll?.ScrollToHome();
     }
+
+    private void OnFullAccess(object? sender, RoutedEventArgs e) => OpenFullAccessGuide(this);
+
+    // Opens docs/full-access.md, which explains how to give aktop the rights to read everything.
+    internal static void OpenFullAccessGuide(Visual from) =>
+        _ = TopLevel.GetTopLevel(from)?.Launcher.LaunchUriAsync(new Uri(PlatformInfo.FullAccessUrl));
 
     private void OnClearFilter(object? sender, RoutedEventArgs e)
     {
