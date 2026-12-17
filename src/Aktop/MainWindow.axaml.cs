@@ -37,7 +37,8 @@ internal sealed partial class MainWindow : Window, IDashboardView
             platform.OsName?.StartsWith("macOS", StringComparison.OrdinalIgnoreCase) == true;
         LimitsNote.IsVisible = !platform.Limits.IsEmpty;
         var limits = string.Join(Environment.NewLine, platform.Limits);
-        ToolTip.SetTip(LimitsNote, limits);
+        ToolTip.SetTip(LimitsNote, $"{limits}{Environment.NewLine}{Environment.NewLine}Click for how to see everything.");
+        LimitsNote.PointerPressed += (_, _) => ProcessTable.OpenFullAccessGuide(this);
         ToolTip.SetTip(CpuModel, platform.CpuModel);
         AutomationProperties.SetName(LimitsNote, limits);
         SizeChanged += (_, args) => ArrangeDashboard(args.NewSize);

@@ -40,8 +40,12 @@
                HorizontalAlignment="Right" MaxWidth="210" Height="34" CornerRadius="6"
                Padding="10,6" Background="#0b1a20" BorderBrush="#56737e" />
     </Grid>
-    <TextBlock x:Name="Notice" Grid.Row="1" Classes="secondary" IsVisible="False"
-               TextWrapping="Wrap" Margin="0,2,0,4" />
+    <StackPanel x:Name="NoticeRow" Grid.Row="1" IsVisible="False" Margin="0,2,0,4" Spacing="2">
+      <TextBlock x:Name="Notice" Classes="secondary" TextWrapping="Wrap" />
+      <Button x:Name="FullAccessLink" Content="How to see everything" Click="OnFullAccess" Foreground="#ffc7a3"
+              Background="Transparent" BorderThickness="0" Padding="0" Cursor="Hand"
+              ToolTip.Tip="Opens the full-access guide on GitHub" />
+    </StackPanel>
     <Border Grid.Row="2" BorderBrush="#2a444e" BorderThickness="0,0,0,1" Padding="0,0,12,0">
       <local:ProcessCells x:Name="Headers" Height="31">
         <Button x:Name="NameHeader" Classes="column" HorizontalAlignment="Left" Click="OnSort" />

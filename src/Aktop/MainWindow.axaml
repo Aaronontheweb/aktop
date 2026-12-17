@@ -51,7 +51,7 @@
             <Grid x:Name="CpuHeading" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,8" ColumnSpacing="8">
               <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <TextBlock x:Name="CpuModel" Classes="heading ellipsis" AutomationProperties.Name="CPU model" />
-                <TextBlock x:Name="LimitsNote" Classes="small" Text="&#9432;" VerticalAlignment="Center" />
+                <TextBlock x:Name="LimitsNote" Classes="small" Text="&#9432;" VerticalAlignment="Center" Cursor="Hand" />
               </StackPanel>
               <StackPanel x:Name="CpuLegend" Grid.Column="1" Orientation="Horizontal" Spacing="14"
                           VerticalAlignment="Center">

@@ -121,14 +121,19 @@ public sealed class DashboardWindowSpecs
             var notice = Find<TextBlock>(table, "Notice");
             Assert.True(notice.IsVisible);
             Assert.StartsWith("2 processes belong to other users.", notice.Text);
+            Assert.True(Find<StackPanel>(table, "NoticeRow").IsVisible);
+            Assert.Equal("How to see everything", Find<Button>(table, "FullAccessLink").Content);
             var row = Assert.Single(table.VisibleRows, row => row.Pid == 3);
             Assert.Equal(["n/a", "n/a", "n/a", "n/a", "n/a"], [row.Owner, row.Cpu, row.Memory, row.Io, row.Threads]);
             Assert.Equal("n/a", Find<TextBlock>(window, "CpuTotal").Text);
             Assert.Equal("n/a", Find<TextBlock>(window, "Cached").Text);
-            Assert.Equal(Machine.Limits[0], ToolTip.GetTip(Find<TextBlock>(window, "LimitsNote")));
+            var tip = Assert.IsType<string>(ToolTip.GetTip(Find<TextBlock>(window, "LimitsNote")));
+            Assert.StartsWith(Machine.Limits[0], tip);
+            Assert.EndsWith("Click for how to see everything.", tip);
 
             window.Apply(state.ForgetProcess(3).ForgetProcess(99).TakeFrame(0).Frame);
             Assert.False(notice.IsVisible);
+            Assert.False(Find<StackPanel>(table, "NoticeRow").IsVisible);
         }
         finally
         {
