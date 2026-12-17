@@ -1,0 +1,95 @@
+name: release
+
+# A tag publishes a GitHub release with a Native AOT binary for each platform.
+# Running it by hand builds the same archives without releasing anything.
+on:
+  push:
+    tags:
+      - '*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build-${{matrix.rid}}
+    runs-on: ${{matrix.os}}
+
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, rid: linux-x64 }
+          - { os: windows-latest, rid: win-x64 }
+          - { os: macos-latest, rid: osx-arm64 }
+          - { os: macos-15-intel, rid: osx-x64 }
+
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: "Install .NET SDK"
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: "./global.json"
+
+      - name: "Publish Native AOT and check it starts"
+        id: publish
+        uses: ./.github/actions/publish-aot
+        with:
+          rid: ${{matrix.rid}}
+
+      - name: "Archive"
+        shell: pwsh
+        run: |
+          $name = "aktop-${{github.ref_name}}-${{matrix.rid}}" -replace '/', '-'
+          New-Item -ItemType Directory -Force dist | Out-Null
+          if ($IsWindows) {
+            Compress-Archive -Path '${{steps.publish.outputs.directory}}/*' -DestinationPath "dist/$name.zip"
+          } else {
+            # tar keeps the executable bit, which a zip made here would lose.
+            tar -czf "dist/$name.tar.gz" -C '${{steps.publish.outputs.directory}}' .
+          }
+
+      - name: "Upload archive"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{matrix.rid}}
+          path: dist/*
+
+  release:
+    name: Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: "Download archives"
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: "Extract the latest release notes"
+        shell: pwsh
+        run: |
+          $content = Get-Content RELEASE_NOTES.md -Raw
+          # The first entry runs from the first #### heading to the next one.
+          if ($content -match '(?s)(####.+?)(?=\n####|\z)') {
+            $Matches[1].Trim() | Set-Content RELEASE_NOTES_LATEST.md
+          } else {
+            $content | Set-Content RELEASE_NOTES_LATEST.md
+          }
+
+      - name: "Create the release"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{github.ref_name}}" dist/* \
+            --title "aktop ${{github.ref_name}}" --notes-file RELEASE_NOTES_LATEST.md
