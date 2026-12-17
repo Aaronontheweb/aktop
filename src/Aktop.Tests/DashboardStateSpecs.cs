@@ -51,7 +51,7 @@ public sealed class DashboardStateSpecs
     {
         var state = DashboardState.Empty.Record(Process(30), At(0)).Record(Process(4), At(0)).Record(Process(12), At(0));
         var (taken, frame) = state.TakeFrame(At(0));
-        Assert.Equal([4, 12, 30], frame.Processes.Select(row => row.Pid));
+        Assert.Equal([4, 12, 30], frame.Processes.Keys);
 
         var forgotten = taken.ForgetProcess(12);
         Assert.True(forgotten.Changed);
@@ -65,5 +65,64 @@ public sealed class DashboardStateSpecs
         var state = DashboardState.Empty.Record(new NetworkUsage(100, 20, ImmutableArray<InterfaceUsage>.Empty), At(1));
         Assert.Equal(new double?[] { 100 }, state.ReceivedHistory.Select(point => point.Value));
         Assert.Equal(new double?[] { 20 }, state.SentHistory.Select(point => point.Value));
+    }
+
+    [Fact]
+    public void Core_samples_expire_independently_of_the_latest_reading()
+    {
+        var first = new CpuUsage(20, 12, 8, [new("0", 35), new("1", null)]);
+        var second = new CpuUsage(40, 35, 5, [new("0", 50), new("1", 30)]);
+        var (state, frame) = DashboardState.Empty.Record(first, At(0)).Record(second, At(30)).TakeFrame(At(60));
+
+        Assert.Equal(first.Cores, frame.CpuHistory[0].Usage.Cores);
+        var (_, later) = state.TakeFrame(At(61));
+        Assert.Equal(second, Assert.Single(later.CpuHistory).Usage);
+        Assert.Equal(2, frame.CpuHistory.Length);
+    }
+
+    [Fact]
+    public void Process_samples_are_bounded_shared_and_removed_with_the_row()
+    {
+        var state = DashboardState.Empty;
+        for (var i = 0; i < 40; i++)
+            state = state.Record(Process(10) with { CpuPercent = i }, At(i));
+
+        var (taken, frame) = state.TakeFrame(At(40));
+        var (_, next) = taken.Record(Memory(5), At(41)).TakeFrame(At(41));
+        Assert.Same(frame.Processes, next.Processes);
+        Assert.Same(frame.ProcessHistory, next.ProcessHistory);
+        Assert.Equal(Enumerable.Range(10, 30).Select(i => (double?)i),
+            frame.ProcessHistory[10].Select(point => point.Value));
+        Assert.Empty(taken.ForgetProcess(10).TakeFrame(At(41)).Frame.ProcessHistory);
+        var replacement = Process(10) with { StartTime = DateTimeOffset.UnixEpoch, CpuPercent = 2 };
+        Assert.Equal(2, Assert.Single(taken.Record(replacement, At(41)).TakeFrame(At(41)).Frame.ProcessHistory[10]).Value);
+    }
+
+    [Fact]
+    public void Unavailable_count_tracks_updates_and_removals()
+    {
+        var state = DashboardState.Empty.Record(Process(1), At(0))
+            .Record(Process(2) with { WrittenPerSecond = 0 }, At(0))
+            .Record(Process(3) with { ThreadCount = 4 }, At(0));
+        Assert.Equal(2, state.TakeFrame(At(0)).Frame.UnavailableProcesses);
+        state = state.Record(Process(1) with { MemoryBytes = 12 }, At(1));
+        Assert.Equal(1, state.TakeFrame(At(1)).Frame.UnavailableProcesses);
+        Assert.Equal(0, state.ForgetProcess(3).TakeFrame(At(2)).Frame.UnavailableProcesses);
+    }
+
+    [Fact]
+    public void Disk_history_combines_known_rates_and_reflects_disappearing_volumes()
+    {
+        var state = DashboardState.Empty
+            .Record(new VolumeUsage("/", null, null, null, 12, 5, null), At(0))
+            .Record(new VolumeUsage("/home", null, null, null, 8, null, null), At(0.5));
+        var point = Assert.Single(state.TakeFrame(At(1)).Frame.DiskHistory);
+        Assert.Equal(new DiskPoint(At(0.5), 20, 5), point);
+
+        state = state.ForgetVolume("/", At(30));
+        var (_, later) = state.TakeFrame(At(61));
+        Assert.Equal(new DiskPoint(At(30), 8, null), Assert.Single(later.DiskHistory));
+        Assert.Equal(new DiskPoint(At(62), null, null),
+            state.ForgetVolume("/home", At(62)).TakeFrame(At(62)).Frame.DiskHistory[^1]);
     }
 }

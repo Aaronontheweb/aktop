@@ -1,0 +1,62 @@
+using Aktop.Actors;
+
+namespace Aktop;
+
+internal static class Display
+{
+    private static readonly string[] Units = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
+
+    public static string Percent(double? value, string format = "F0") =>
+        value is { } number ? $"{number.ToString(format)}%" : "n/a";
+
+    public static string Count(double? value) => value is { } number ? $"{number:N0}" : "n/a";
+    public static string Bytes(double? value) => value is { } number ? Size(number) : "n/a";
+    public static string Rate(double? value) => value is { } number ? Size(number) + "/s" : "n/a";
+
+    public static double? Io(ProcessUsage process) => (process.ReadPerSecond, process.WrittenPerSecond) switch
+    {
+        (null, null) => null,
+        var (read, write) => (read ?? 0) + (write ?? 0)
+    };
+
+    public static string RateNumber(double? value, double scale) =>
+        value is { } number ? (number / scale).ToString(number / scale < 100 ? "F1" : "N0") : "n/a";
+
+    public static double UnitScale(double value) => Math.Pow(1000, UnitIndex(value));
+
+    public static string Of(double? used, double? total, bool sharedUnit = false)
+    {
+        if (sharedUnit && used.HasValue && total is > 0)
+        {
+            var unitIndex = UnitIndex(total.Value);
+            var scale = Math.Pow(1000, unitIndex);
+            var format = unitIndex == 0 ? "F0" : "F1";
+            return $"{(used.Value / scale).ToString(format)} of {(total.Value / scale).ToString(format)} {Units[unitIndex]}";
+        }
+
+        var a = Bytes(used);
+        var b = Bytes(total);
+        var unit = a.IndexOf(' ');
+        return unit > 0 && b.EndsWith(a[unit..], StringComparison.Ordinal)
+            ? $"{a[..unit]} of {b}"
+            : $"{a} of {b}";
+    }
+
+    private static string Size(double bytes)
+    {
+        var unit = UnitIndex(bytes);
+        bytes /= Math.Pow(1000, unit);
+        return unit == 0 || bytes >= 100 ? $"{bytes:F0} {Units[unit]}" : $"{bytes:F1} {Units[unit]}";
+    }
+
+    private static int UnitIndex(double value)
+    {
+        var unit = 0;
+        while (value >= 1000 && unit < Units.Length - 1)
+        {
+            value /= 1000;
+            unit++;
+        }
+        return unit;
+    }
+}
