@@ -1,0 +1,131 @@
+# Design note
+
+The app has no name yet, so the code uses the neutral `SystemMonitor`.
+
+A desktop system monitor for Windows, macOS and Linux. It runs Akka.NET 1.6 actors inside an Avalonia app: one process, no cluster, no database, no config. It is a teaching sample, so when two designs work, we take the one that is easier to read.
+
+## The rule for what becomes an actor
+
+**One actor per source that can be polled, and can fail, on its own.**
+
+If one OS call returns every item, that is one actor and the items are rows in its message. If each item needs its own call, and that call can fail while the others work, each item gets an actor.
+
+| Source | Actors | Why |
+|---|---|---|
+| CPU | 1 | One call returns every core. Per-core actors would split one reading into N messages. |
+| Memory | 1 | One call. |
+| Network | 1 | One call returns the table of interfaces. |
+| Disks | 1 scanner, 1 per volume | Each volume is queried by itself. A stuck or ejected drive should hold up only its own actor. |
+| Processes | 1 scanner, 1 per process | Each process is read by itself. It can exit or refuse access while the rest are fine, and it has a lifetime of its own. |
+| Platform info | 0 | Read once at startup. A plain record will do. |
+
+So a CPU core or a network interface does not get an actor of its own.
+
+## The tree
+
+```mermaid
+flowchart TD
+  user["/user"] --> samplers
+  user --> dashboard
+  samplers --> cpu
+  samplers --> memory
+  samplers --> network
+  samplers --> disks
+  samplers --> processes
+  disks --> disk["one per volume"]
+  processes --> process["one per process"]
+  samplers -. readings .-> dashboard
+  dashboard -- frame --> ui["Avalonia window"]
+  ui -- ack --> dashboard
+```
+
+- **Samplers** (`cpu`, `memory`, `network`, each volume, each process) own a timer and the last raw counters. On each tick they read, work out the rate since the last read, and tell the dashboard.
+- **Scanners** (`disks`, `processes`) list what exists and start an actor for anything that has none. They never stop a child.
+- **A process actor stops itself** when its process is gone, or when the PID now belongs to a process with a different start time. The next scan starts a new actor. Volumes work the same way.
+- **The dashboard** keeps the latest readings and the graph history. It watches each process actor, so a row leaves the table when its actor terminates. No separate "process exited" message is needed.
+
+## Who owns the timers
+
+Each actor owns its own, through `IWithTimers`. There is no central clock.
+
+| Actor | Its timer drives | Proposed interval |
+|---|---|---|
+| CPU, memory, network | its own read | 1 s |
+| Each volume | its own read | 2 s |
+| Each process | its own read | 2 s, first tick at a random offset |
+| Disk scanner | listing volumes | 5 s |
+| Process scanner | listing PIDs | 2 s |
+| Dashboard | sending a frame if something changed | 100 ms |
+
+- A slow or stuck read delays only its own actor. A central clock would keep queueing ticks behind it.
+- Akka ties a timer to the actor's life. It is cancelled when the actor stops or restarts, and `PreStart` starts it again.
+- The random offset spreads the process reads out, so they do not all land on the same moment.
+- Samplers and the dashboard run at separate rates. Reading faster does not redraw faster.
+
+The cost is one timer per process, which is small. In a throwaway AOT test, 2,000 actors that each ticked once a second used about 4% of one core.
+
+## Failure
+
+| What happened | Response |
+|---|---|
+| Access denied, or the platform has no such metric | A value, not an exception. The UI shows "n/a". |
+| The process or volume is gone | The actor stops itself. |
+| Anything unexpected | Throw. The parent restarts the actor and logs it. |
+
+Access denied and a vanished process are not restart cases, because a restart fixes neither. The actor would fail again on every tick, and a normal desktop has many processes the user may not read.
+
+A restarted sampler loses its last counters, so its next reading is a new baseline and the rate skips one tick. The history lives in the dashboard, so the graphs survive. Restarts need no backoff: the poll interval already spaces them out.
+
+## Getting to the screen
+
+The dashboard ticks at 10 frames a second. If something changed, it builds one immutable frame and posts it to the UI thread. The UI replies when the frame is applied, and the dashboard sends no other until then. A slow UI gets fewer frames, and no actor ever waits for it. Avalonia animates between frames at display rate.
+
+## What the window shows
+
+The computer: platform (OS and version, architecture, CPU model), uptime, CPU, memory, network, disks and processes. One footer line covers the app itself: AOT or JIT build, startup time and memory use.
+
+| Area | Shown |
+|---|---|
+| CPU | total, per core, 60-second history |
+| Memory | used and total, swap, history |
+| Network | bytes in and out per interface, total, history |
+| Disks | space used, read and write rate, busy percent |
+| Each process | CPU, memory, disk I/O, name, PID |
+
+Per-process network use is left out: we found no documented way to read it without extra rights on any of the three. The limits below decide what shows "n/a".
+
+The actors stay behind the scenes. The window has no actor count, message rate or restart log. Supervision is shown in the code and proved in the tests.
+
+## Platform layer
+
+One small reader interface per source, with Linux, Windows and macOS versions picked once at startup. Native calls use `LibraryImport` and blittable structs, which work under Native AOT. No WMI and no `PerformanceCounter`. Each OS builds its own binary in CI, because Native AOT does not cross-compile between operating systems.
+
+The actor table holds on all three, going by the docs. None of these calls has been run on Windows or macOS yet.
+
+| Source | Linux | Windows | macOS |
+|---|---|---|---|
+| CPU | `/proc/stat` | `NtQuerySystemInformationEx`, once per processor group | `host_processor_info` |
+| Memory | `/proc/meminfo` | `GlobalMemoryStatusEx` | `host_statistics64`, `sysctl` |
+| Network | `/proc/net/dev` | `GetIfTable2` | `sysctl NET_RT_IFLIST2` |
+| Volume space | `statvfs` | `GetDiskFreeSpaceEx` | `statfs` |
+| Disk I/O | `/sys/class/block/<dev>/stat` | `IOCTL_DISK_PERFORMANCE` | IOKit |
+| PID list | `/proc` | `NtQuerySystemInformation` | `proc_listallpids` |
+| One process | `/proc/<pid>/stat` | `GetProcessTimes`, `GetProcessMemoryInfo` | `proc_pidinfo` |
+| Its disk I/O | `/proc/<pid>/io` | `GetProcessIoCounters` | `proc_pid_rusage` |
+
+What a normal user will not see, or will see differently:
+
+- **macOS:** CPU and memory for other users' processes are denied. Disk busy percent is not offered.
+- **Linux:** disk I/O is denied for other users' processes.
+- **Windows:** per-process I/O counts all I/O, not only disk, so the column needs a different label there.
+
+Traps to cover:
+
+- Windows returns only one processor group (64 cores at most) unless asked for each.
+- macOS process CPU time is in Mach ticks, not nanoseconds. On Apple silicon that is off by about 42 times if missed, and the usual conversion call is wrong under Rosetta.
+
+Space belongs to a volume, but macOS counts I/O per physical disk. We keep one actor per volume. Linux and Windows can report I/O for the volume itself; on macOS the volume shows the I/O of the disk behind it.
+
+## Tests
+
+Akka.Hosting.TestKit with fake readers, so every test runs on any OS: a sampler that throws is restarted and reports again; a process that exits stops its actor and its row goes away; a reused PID gets a new actor; access denied reports "n/a" without a restart; no second frame is sent before the UI replies.
