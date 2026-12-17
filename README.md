@@ -1,86 +1,83 @@
-# build-system-template
-Akka.NET project build system template that provides standardized build and CI/CD configuration for all Akka.NET projects.
+# aktop
 
-## Build System Overview
-This repository contains our standardized build system setup that can be used across all Akka.NET projects. Here are the key components and practices we follow:
+A desktop system monitor for Windows, macOS and Linux, built with Avalonia and Akka.NET 1.6 (currently a prerelease). It was inspired by terminal monitors like btop.
 
-### CI/CD Configuration
-We primarily use GitHub Actions for our CI/CD pipelines, but also maintain Azure DevOps pipeline examples. You can find the configuration examples in:
-- `.github/workflows/` - GitHub Actions pipeline examples
-- `.azuredevops/` - Azure DevOps pipeline examples
+<!-- Demo GIF goes here once it exists:
+![aktop running](docs/aktop.gif)
+-->
 
-### SDK Version Management
-We use `global.json` to pin the .NET SDK version for both CI/CD environments and local development. This ensures consistent builds across all environments and developers.
+*A demo GIF is coming in [#21](https://github.com/Aaronontheweb/aktop/issues/21).*
 
-### .NET Tools
-We use local .NET tools to enhance our build and documentation process. The tools are configured in `.config/dotnet-tools.json` and include:
+aktop is a showcase for one idea: Akka.NET is a toolkit, not a framework. You can run actors inside a desktop app, in one process, with no cluster, no database and no infrastructure. Clone it, run it, and read the code.
 
-- [Incrementalist](https://github.com/petabridge/Incrementalist) (v1.2.2) - Used for determining which projects need to be rebuilt based on Git changes
+## Run it
 
-To restore these tools in your local environment, run:
-```powershell
-dotnet tool restore
+```shell
+git clone https://github.com/Aaronontheweb/aktop.git && cd aktop && dotnet run --project src/Aktop
 ```
 
-This command is automatically executed in our CI/CD pipelines (both GitHub Actions and Azure DevOps) to ensure tools are available during builds.
+You need the .NET SDK version in [`global.json`](global.json). aktop needs no admin rights and no config.
 
-### Centralized Package and Build Management
-We utilize two key MSBuild files for centralized configuration:
+## Native AOT
 
-1. `Directory.Packages.props` - Implements [Central Package Version Management](https://learn.microsoft.com/nuget/consume-packages/Central-Package-Management) for consistent NuGet package versions across all projects in the solution.
+aktop publishes as a single native binary:
 
-2. `Directory.Build.props` - Defines common build properties, including:
-   - Copyright and author information
-   - Source linking configuration
-   - NuGet package metadata
-   - Common compiler settings
-   - Target framework definitions
-
-### Target Frameworks
-Target frameworks are defined once in `Directory.Build.props` and referenced by name from each project, so a framework bump is a one-line change that flows to every project:
-
-| Property | Value | Used by |
-|---|---|---|
-| `$(NetLibVersion)` | `net10.0` | Libraries and applications |
-| `$(NetTestVersion)` | `net10.0` | Test projects |
-| `$(NetStandardLibVersion)` | `net10.0` | Akka.NET parity / downstream repos |
-
-Reference them in a project file instead of hardcoding a TFM:
-
-```xml
-<TargetFramework>$(NetLibVersion)</TargetFramework>
+```shell
+dotnet publish src/Aktop -c Release -r <rid> -p:PublishAot=true
 ```
 
-Do not set `TargetFramework` in `Directory.Build.props` itself. A project-level `TargetFramework` overrides it silently, and a project that uses `<TargetFrameworks>` (plural) will fail to build against a singular value defined in props.
+Use one of these runtime identifiers (`<rid>`):
 
-### Code Coverage Configuration
-The `coverlet.runsettings` file configures code coverage collection using Coverlet, with settings for:
-- Multiple coverage report formats (JSON, Cobertura, LCOV, TeamCity, OpenCover)
-- Test assembly exclusions
-- Source linking integration
-- Performance optimizations
+- `win-x64`
+- `linux-x64`
+- `osx-arm64`
+- `osx-x64`
 
-### Release Management
-Our release process is streamlined through:
-- `RELEASE_NOTES.md` - Contains version history and release notes
-- `build.ps1` - PowerShell script that processes release notes and updates version information
-- Supporting scripts in `/scripts`:
-  - `bumpVersion.ps1` - Updates version numbers
-  - `getReleaseNotes.ps1` - Parses release notes
+Native AOT does not cross-compile between operating systems, so build each binary on the OS it targets. CI publishes all four on every pull request, on a runner for that OS, and checks that each binary starts.
 
-The build system primarily relies on standard `dotnet` CLI commands, with the PowerShell scripts mainly handling release note processing and version management.
+## How the actors are organized
 
-### Solution Format
-We prefer the new `.slnx` XML-based solution format over the traditional `.sln` format. This requires .NET 9 SDK or later (this template pins .NET 10). The new format is more concise and easier to work with. You can migrate existing solutions using:
-
-```powershell
-dotnet sln migrate
+```mermaid
+flowchart TD
+  user["/user"] --> samplers
+  user --> dashboard
+  samplers --> cpu
+  samplers --> memory
+  samplers --> network
+  samplers --> disks
+  samplers --> processes
+  disks --> disk["one per volume"]
+  processes --> process["one per process"]
+  samplers -. readings .-> dashboard
+  dashboard -- frame --> window["window actor"]
+  window -- ack --> dashboard
+  window --> ui["Avalonia window"]
 ```
 
-For more information about the new `.slnx` format, see the [official announcement](https://devblogs.microsoft.com/dotnet/introducing-slnx-support-dotnet-cli/).
+**The rule:** one actor per source that can be polled, and can fail, on its own.
 
-## Getting Started
-1. Ensure you have the correct .NET SDK version installed (check `global.json`)
-2. Clone this repository
-3. Run `dotnet build` to verify the build system
-4. Customize the configuration files for your specific project needs
+If one OS call returns every item, that is one actor, and the items are rows in its message. CPU is one actor for all cores, and network is one actor for all interfaces. If each item needs its own call, and that call can fail while the others work, each item gets an actor. That is why each volume and each process has one. The disk and process scanners list what exists and start an actor for anything new.
+
+**Timers.** Each actor owns its timer, through `IWithTimers`. There is no central clock, so a slow read delays only the actor that made it. CPU, memory and network poll every second. Volumes and processes poll every two seconds. The dashboard has its own 100 ms timer for frames.
+
+**Failure.** A reader that can't see a value, because access is denied or the OS has no such metric, returns null, and the window shows "n/a". When a process or volume is gone, its actor stops itself, and the dashboard drops its row because it watches the actor. If anything else throws, the parent restarts the actor under Akka's default strategy. A restarted sampler loses its last counters, so its rate skips one tick. The graph history lives in the dashboard and survives.
+
+**Getting to the screen.** The dashboard builds one immutable frame when something has changed. It sends the frame to a window actor that runs on Akka's synchronized dispatcher, which runs it on the Avalonia UI thread. That actor updates the window and replies with an ack. The dashboard sends no other frame until the ack arrives, so a slow UI gets fewer frames and no actor waits for it.
+
+The [design note](docs/design.md) covers the rest: intervals, the platform layer, and the tests.
+
+## Status
+
+The actors, the window and the tests work on all three systems. The readers do not yet. Every OS runs placeholder readers that report "n/a", so the window shows no real numbers today.
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| Actors, window, tests | Works | Works | Works |
+| Native AOT build in CI | Works | Works | Works |
+| Real readers for CPU, memory, network, disks, processes | Placeholder ([#14](https://github.com/Aaronontheweb/aktop/issues/14)) | Placeholder ([#15](https://github.com/Aaronontheweb/aktop/issues/15)) | Placeholder ([#16](https://github.com/Aaronontheweb/aktop/issues/16)) |
+
+The path to the first release is in the [roadmap, #22](https://github.com/Aaronontheweb/aktop/issues/22).
+
+## License
+
+Apache 2.0. See [`LICENSE`](LICENSE).
