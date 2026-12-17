@@ -76,7 +76,7 @@ A restarted sampler loses its last counters, so its next reading is a new baseli
 
 ## Getting to the screen
 
-The dashboard ticks at 10 frames a second. If something changed, it builds one immutable frame and posts it to the UI thread. The UI replies when the frame is applied, and the dashboard sends no other until then. A slow UI gets fewer frames, and no actor ever waits for it. Avalonia animates between frames at display rate.
+The dashboard ticks at 10 frames a second. If something changed, it builds one immutable frame and posts it to the UI thread. The UI replies when the frame is applied, and the dashboard sends no other until then. A slow UI gets fewer frames, and no actor ever waits for it. The window redraws a graph when its history changes.
 
 The dashboard switches behaviour with `Become`, because what it does with a message depends on where it is:
 
@@ -97,13 +97,13 @@ The computer: platform (OS and version, architecture, CPU model), uptime, CPU, m
 
 | Area | Shown |
 |---|---|
-| CPU | total, per core, 60-second history |
-| Memory | used and total, swap, history |
-| Network | bytes in and out per interface, total, history |
-| Disks | space used, read and write rate, busy percent |
-| Each process | CPU, memory, disk I/O, name, PID |
+| CPU | total and per-core 60-second history, user and system split |
+| Memory | used, total, cached, available, swap, history |
+| Network | bytes in and out per interface, errors, drops, total excluding loopback, history |
+| Disks | space used, read and write rate, busy percent, aggregate traffic history |
+| Each process | name, PID, owner, CPU and its last 30 samples, memory, I/O, threads |
 
-Per-process network use is left out: we found no documented way to read it without extra rights on any of the three. The limits below decide what shows "n/a". Each OS's platform reader also lists them in plain words (`PlatformInfo.Limits`), and the window shows that list once under the header. A limit is fixed for the OS, so it is stated once there rather than tagged on every reading.
+Per-process network use is left out: we found no documented way to read it without extra rights on any of the three. The limits below decide what shows "n/a". Each OS's platform reader also lists them in plain words (`PlatformInfo.Limits`), and the CPU model line has an information tooltip with that list. A limit is fixed for the OS, so it is stated once there rather than tagged on every reading.
 
 The actors stay behind the scenes. The window has no actor count, message rate or restart log. Supervision is shown in the code and proved in the tests.
 

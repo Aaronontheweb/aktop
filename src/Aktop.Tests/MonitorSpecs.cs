@@ -54,13 +54,13 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
 
             var frame = await NextFrame(frame => frame.Cpu?.Cores.Any(core => core.Id == "restarted") == true);
             Assert.Null(frame.Cpu!.TotalPercent);
-            Assert.Contains(frame.CpuHistory, point => point.Value == 25);
+            Assert.Contains(frame.CpuHistory, point => point.Usage.TotalPercent == 25);
         }, cancellationToken: Cancel);
 
         _readers.Cpu = () => new CpuCounters(new CpuTime(950, 1100), []);
         // The first reading after this step gets a rate. History also catches it if
         // another CPU reading arrives before the dashboard sends the next frame.
-        await NextFrame(frame => frame.CpuHistory.Any(point => point.Value == 50));
+        await NextFrame(frame => frame.CpuHistory.Any(point => point.Usage.TotalPercent == 50));
         Assert.Equal(cpu, await Resolve("/user/samplers/cpu"));
     }
 
@@ -69,7 +69,7 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
     {
         _readers.Process = _ => FakeReaders.ProcessSample(1, FakeReaders.Start, "worker", 0);
         _readers.ProcessList = () => [42];
-        await NextFrame(frame => frame.Processes.Any(row => row.Pid == 42));
+        await NextFrame(frame => frame.Processes.Values.Any(row => row.Pid == 42));
 
         var process = await Resolve("/user/samplers/processes/42");
         var watcher = CreateTestProbe();
@@ -96,7 +96,7 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
             return FakeReaders.ProcessSample(n, FakeReaders.Start, "old", n / 2d);
         };
         _readers.ProcessList = () => [42];
-        await NextFrame(frame => frame.Processes.Any(row => row.CpuPercent == 50));
+        await NextFrame(frame => frame.Processes.Values.Any(row => row.CpuPercent == 50));
 
         var original = await Resolve("/user/samplers/processes/42");
         var watcher = CreateTestProbe();
@@ -105,7 +105,7 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         _readers.Process = _ => FakeReaders.ProcessSample(100, newStart, "replacement", 80, 1000);
 
         await watcher.ExpectTerminatedAsync(original, Wait, cancellationToken: Cancel);
-        var row = Assert.Single((await NextFrame(frame => frame.Processes.Any(row => row.StartTime == newStart))).Processes);
+        var row = Assert.Single((await NextFrame(frame => frame.Processes.Values.Any(row => row.StartTime == newStart))).Processes.Values);
         Assert.Null(row.CpuPercent);
         Assert.Null(row.ReadPerSecond);
         Assert.NotEqual(original, await Resolve("/user/samplers/processes/42"));
@@ -118,7 +118,7 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
             var n = Interlocked.Increment(ref newReads);
             return FakeReaders.ProcessSample(100 + n, newStart, "replacement", 80 + n / 4d, 1000 + (ulong)n * 60);
         };
-        await NextFrame(frame => frame.Processes.Any(row => row.CpuPercent == 25 && row.ReadPerSecond == 60));
+        await NextFrame(frame => frame.Processes.Values.Any(row => row.CpuPercent == 25 && row.ReadPerSecond == 60));
     }
 
     [Fact]
@@ -126,13 +126,13 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
     {
         _readers.Process = _ => FakeReaders.ProcessSample(1, FakeReaders.Start, "worker", 0);
         _readers.ProcessList = () => [42];
-        await NextFrame(frame => frame.Processes.Any(row => row.Name == "worker"));
+        await NextFrame(frame => frame.Processes.Values.Any(row => row.Name == "worker"));
         var process = await Resolve("/user/samplers/processes/42");
 
         var errors = CreateTestProbe();
         Sys.EventStream.Subscribe(errors.Ref, typeof(Error));
         _readers.Process = _ => FakeReaders.ProcessSample(2, null, null, null);
-        var row = Assert.Single((await NextFrame(frame => frame.Processes.Any(row => row.Name is null))).Processes);
+        var row = Assert.Single((await NextFrame(frame => frame.Processes.Values.Any(row => row.Name is null))).Processes.Values);
         Assert.Null(row.CpuPercent);
         Assert.Null(row.MemoryBytes);
         Assert.Null(row.ReadPerSecond);
@@ -140,7 +140,7 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         Assert.Null(row.ThreadCount);
 
         _readers.Process = _ => FakeReaders.ProcessSample(3, FakeReaders.Start, "recovered", 1);
-        await NextFrame(frame => frame.Processes.Any(row => row.Name == "recovered"));
+        await NextFrame(frame => frame.Processes.Values.Any(row => row.Name == "recovered"));
         Assert.Equal(process, await Resolve("/user/samplers/processes/42"));
         await errors.ExpectNoMsgAsync(Poll * 3, cancellationToken: Cancel);
     }
@@ -394,7 +394,7 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
                 await dashboard.ExpectMsgAsync<WindowReady>(Wait, cancellationToken: Cancel);
                 Assert.Equal(window, dashboard.LastSender);
 
-                var frame = new DashboardFrame(42, null, null, null, [], [], [], [], [], []);
+                var frame = new DashboardFrame { Sequence = 42 };
                 dashboard.Send(window, frame);
                 Assert.Equal(new AppliedFrame(frame, threadId), await dashboard.ExpectMsgAsync<AppliedFrame>(Wait, cancellationToken: Cancel));
                 Assert.Equal(new FrameApplied(frame.Sequence), await dashboard.ExpectMsgAsync<FrameApplied>(Wait, cancellationToken: Cancel));

@@ -1,32 +1,200 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="using:Aktop"
-        x:Class="Aktop.MainWindow"
-        x:DataType="local:WindowReading"
-        Title="aktop" Width="850" Height="740">
-  <DockPanel Margin="12">
-    <TextBlock DockPanel.Dock="Top" Text="{Binding Computer}" />
-    <TextBlock DockPanel.Dock="Top" Text="{Binding Limits}" IsVisible="{Binding HasLimits}" TextWrapping="Wrap" />
-    <TextBlock DockPanel.Dock="Top" Text="{Binding Uptime}" />
-    <TextBlock DockPanel.Dock="Bottom" Text="{Binding Footer}" />
-    <ScrollViewer>
-      <StackPanel Spacing="6">
-        <TextBlock Text="{Binding Cpu}" />
-        <ItemsControl ItemsSource="{Binding Cores}" />
-        <local:HistoryGraph Height="26" Series="{Binding CpuHistory}" />
-        <TextBlock Text="{Binding Memory}" />
-        <local:HistoryGraph Height="26" Series="{Binding MemoryHistory}" />
-        <TextBlock Text="{Binding Network}" />
-        <ItemsControl ItemsSource="{Binding Interfaces}" />
-        <TextBlock Text="Received · last 60 seconds" />
-        <local:HistoryGraph Height="26" Series="{Binding ReceivedHistory}" />
-        <TextBlock Text="Sent · last 60 seconds" />
-        <local:HistoryGraph Height="26" Series="{Binding SentHistory}" />
-        <TextBlock Text="{Binding VolumesHeading}" />
-        <ItemsControl ItemsSource="{Binding Volumes}" />
-        <TextBlock Text="{Binding ProcessesHeading}" />
-        <ItemsControl ItemsSource="{Binding Processes}" />
-      </StackPanel>
-    </ScrollViewer>
-  </DockPanel>
+        x:Class="Aktop.MainWindow" x:DataType="local:MainWindow"
+        Title="aktop" Width="1360" Height="900" MinWidth="420" MinHeight="460"
+        RequestedThemeVariant="Dark" Background="#13262d" Foreground="#edf4f4"
+        FontFamily="avares://aktop/Fonts#Archivo" FontSize="13" UseLayoutRounding="True">
+  <Window.Styles>
+    <Style Selector="TextBlock.heading">
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.secondary">
+      <Setter Property="Foreground" Value="#a9bec5" />
+    </Style>
+    <Style Selector="TextBlock.small">
+      <Setter Property="Foreground" Value="#a9bec5" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.fact">
+      <Setter Property="FontSize" Value="17" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.metric">
+      <Setter Property="TextAlignment" Value="Right" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+    <Style Selector="TextBlock.ellipsis">
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+  </Window.Styles>
+
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <Grid x:Name="DashboardLayout" RowDefinitions="Auto,*,Auto">
+      <Border x:Name="Stage" Background="#0b1a20">
+        <StackPanel x:Name="StageContent">
+          <Grid x:Name="MachineHeader" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="18">
+            <StackPanel>
+              <TextBlock x:Name="OsName" FontWeight="SemiBold" TextWrapping="Wrap" />
+              <TextBlock x:Name="Kernel" FontSize="14" Classes="secondary" TextWrapping="Wrap" />
+            </StackPanel>
+            <StackPanel x:Name="MachineFacts" Grid.Column="1" Orientation="Horizontal"
+                        VerticalAlignment="Bottom" Spacing="30">
+              <StackPanel><TextBlock Classes="small" Text="Uptime" /><TextBlock x:Name="Uptime" Classes="fact" Text="n/a" /></StackPanel>
+              <StackPanel><TextBlock Classes="small" Text="Processes" /><TextBlock x:Name="ProcessTotal" Classes="fact" Text="n/a" /></StackPanel>
+              <StackPanel><TextBlock Classes="small" Text="Threads" /><TextBlock x:Name="ThreadTotal" Classes="fact" Text="n/a" /></StackPanel>
+            </StackPanel>
+          </Grid>
+
+          <StackPanel>
+            <Grid x:Name="CpuHeading" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,8" ColumnSpacing="8">
+              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <TextBlock x:Name="CpuModel" Classes="heading ellipsis" AutomationProperties.Name="CPU model" />
+                <TextBlock x:Name="LimitsNote" Classes="small" Text="&#9432;" VerticalAlignment="Center" />
+              </StackPanel>
+              <StackPanel x:Name="CpuLegend" Grid.Column="1" Orientation="Horizontal" Spacing="14"
+                          VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Border Width="10" Height="10" CornerRadius="2" Background="#e8663f" />
+                  <TextBlock Classes="small" Text="User" /><TextBlock x:Name="CpuUser" Text="n/a" FontWeight="SemiBold" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Border Width="10" Height="10" CornerRadius="2" Background="#ffc7a3" />
+                  <TextBlock Classes="small" Text="System" /><TextBlock x:Name="CpuSystem" Text="n/a" FontWeight="SemiBold" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <TextBlock Classes="small" Text="Each core 0%" />
+                  <Border Width="84" Height="10" CornerRadius="2">
+                    <Border.Background>
+                      <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+                        <GradientStop Color="#15292f" Offset="0" /><GradientStop Color="#57303a" Offset=".15" />
+                        <GradientStop Color="#a5403a" Offset=".4" /><GradientStop Color="#e8663f" Offset=".65" />
+                        <GradientStop Color="#ffab73" Offset=".85" /><GradientStop Color="#ffe9cb" Offset="1" />
+                      </LinearGradientBrush>
+                    </Border.Background>
+                  </Border>
+                  <TextBlock Classes="small" Text="100%" />
+                </StackPanel>
+              </StackPanel>
+            </Grid>
+            <Grid x:Name="CpuTotalRow" ColumnDefinitions="36,*,224" ColumnSpacing="12" Margin="0,0,0,6">
+              <Grid RowDefinitions="*,*">
+                <TextBlock Classes="small" Text="100%" TextAlignment="Right" />
+                <TextBlock Classes="small" Grid.Row="1" Text="All" TextAlignment="Right" VerticalAlignment="Bottom" />
+              </Grid>
+              <local:HistoryGraph x:Name="CpuGraph" Kind="Cpu" Grid.Column="1" AutomationProperties.Name="Total CPU history" />
+              <TextBlock x:Name="CpuTotal" Grid.Column="2" FontWeight="SemiBold" VerticalAlignment="Bottom" Text="n/a" />
+            </Grid>
+            <local:CoreHistoryGraph x:Name="Cores" AutomationProperties.Name="Per-core CPU history" />
+            <Grid x:Name="CpuCaption" ColumnDefinitions="36,*,224" ColumnSpacing="12" Margin="0,5,0,0">
+              <Grid Grid.Column="1" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                <TextBlock Classes="small" Text="60 s ago" />
+                <TextBlock x:Name="CoreMode" Grid.Column="1" Classes="small" TextAlignment="Center" TextWrapping="Wrap" />
+                <TextBlock Grid.Column="2" Classes="small" Text="now" />
+              </Grid>
+              <TextBlock x:Name="HotCores" Grid.Column="2" Classes="small" TextWrapping="Wrap" />
+            </Grid>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <Grid Grid.Row="1" x:Name="Bench">
+        <local:ProcessTable x:Name="ProcessPanel" />
+        <Grid x:Name="MemoryPanel" RowDefinitions="Auto,*,Auto" RowSpacing="7">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Classes="heading" Text="Memory" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <TextBlock x:Name="MemoryUsed" Text="n/a" FontWeight="SemiBold" FontSize="22" />
+              <TextBlock x:Name="MemoryTotal" Text="of n/a" Classes="secondary" VerticalAlignment="Center" />
+            </StackPanel>
+          </Grid>
+          <local:HistoryGraph x:Name="MemoryGraph" Kind="Memory" Grid.Row="1" MinHeight="32" MaxHeight="150"
+                              VerticalAlignment="Stretch" AutomationProperties.Name="Memory history" />
+          <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="7" RowSpacing="4">
+            <StackPanel Orientation="Horizontal" Spacing="5"><Border Width="10" Height="10" CornerRadius="2" Background="#9887ef" /><TextBlock Text="Used" Classes="secondary" /></StackPanel>
+            <TextBlock x:Name="Used" Grid.Column="1" TextAlignment="Right" Text="n/a" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5"><Border Width="10" Height="10" CornerRadius="2" Background="#6353b5" /><TextBlock Text="Cached" Classes="secondary" /></StackPanel>
+            <TextBlock x:Name="Cached" Grid.Column="3" TextAlignment="Right" Text="n/a" />
+            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="5"><Border Width="10" Height="10" CornerRadius="2" BorderBrush="#56737e" BorderThickness="1" /><TextBlock Text="Available" Classes="secondary" /></StackPanel>
+            <TextBlock x:Name="Available" Grid.Column="1" Grid.Row="1" TextAlignment="Right" Text="n/a" />
+            <TextBlock Grid.Row="1" Grid.Column="2" Text="Swap" Classes="secondary" />
+            <TextBlock x:Name="Swap" Grid.Column="3" Grid.Row="1" TextAlignment="Right" Text="n/a" />
+          </Grid>
+        </Grid>
+
+        <Grid x:Name="NetworkPanel" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="4">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Classes="heading" Text="Network" />
+            <TextBlock x:Name="NetworkPeak" Grid.Column="1" Classes="small" VerticalAlignment="Bottom" Text="n/a" />
+          </Grid>
+          <local:HistoryGraph x:Name="NetworkGraph" Kind="Traffic" Grid.Row="1" MinHeight="32" MaxHeight="150"
+                              AutomationProperties.Name="Network history, received above the line and sent below" />
+          <Grid Grid.Row="2" ColumnDefinitions="*,57,57,42,40" Margin="0,0,14,0">
+            <TextBlock Classes="small" Text="Interface" />
+            <TextBlock Classes="small metric" Grid.Column="1" Text="↓ In" Foreground="#12a58f" />
+            <TextBlock Classes="small metric" Grid.Column="2" Text="↑ Out" Foreground="#9be8d9" />
+            <TextBlock Classes="small metric" Grid.Column="3" Text="Errors" />
+            <TextBlock Classes="small metric" Grid.Column="4" Text="Drops" />
+          </Grid>
+          <ScrollViewer x:Name="NetworkScroll" Grid.Row="3" MaxHeight="116" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="Interfaces">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="local:InterfaceRow">
+                  <Grid ColumnDefinitions="*,57,57,42,40" Height="22" Margin="0,0,14,0">
+                    <TextBlock Text="{Binding Name}" Classes="ellipsis" ToolTip.Tip="{Binding Name}" />
+                    <TextBlock Text="{Binding In}" Grid.Column="1" Classes="metric" />
+                    <TextBlock Text="{Binding Out}" Grid.Column="2" Classes="metric" />
+                    <TextBlock Text="{Binding Errors}" Grid.Column="3" Classes="metric secondary" />
+                    <TextBlock Text="{Binding Drops}" Grid.Column="4" Classes="metric secondary" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+
+        <Grid x:Name="DiskPanel" RowDefinitions="Auto,Auto,Auto,*" RowSpacing="5">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Classes="heading" Text="Disks" />
+            <TextBlock x:Name="DiskPeak" Grid.Column="1" Classes="small" VerticalAlignment="Bottom" Text="n/a" />
+          </Grid>
+          <local:HistoryGraph x:Name="DiskGraph" Kind="Traffic" Grid.Row="1" MinHeight="32" MaxHeight="150"
+                              AutomationProperties.Name="Disk history, reads above the line and writes below" />
+          <Grid Grid.Row="2" ColumnDefinitions="*,58,58,42">
+            <TextBlock Classes="small" Text="Space used" />
+            <TextBlock Classes="small metric" Grid.Column="1" Text="↓ Read" Foreground="#12a58f" />
+            <TextBlock Classes="small metric" Grid.Column="2" Text="↑ Write" Foreground="#9be8d9" />
+            <TextBlock Classes="small metric" Grid.Column="3" Text="Busy" />
+          </Grid>
+          <ScrollViewer x:Name="DiskScroll" Grid.Row="3" VerticalAlignment="Top" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="Volumes">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="local:VolumeRow">
+                  <Grid ColumnDefinitions="*,58,58,42" MinHeight="25" Margin="0,0,0,4">
+                    <StackPanel Margin="0,0,8,0" Spacing="2" VerticalAlignment="Center"
+                                IsVisible="{Binding Tall}" ToolTip.Tip="{Binding Description}">
+                      <TextBlock Classes="ellipsis" Text="{Binding Name}" />
+                      <local:SpaceBar Value="{Binding Fraction}" Height="6" />
+                      <TextBlock Classes="small ellipsis" Text="{Binding Space}" />
+                    </StackPanel>
+                    <Grid ColumnDefinitions="2*,*,Auto" ColumnSpacing="6" Margin="0,0,8,0"
+                          IsVisible="{Binding Compact}" ToolTip.Tip="{Binding Description}" VerticalAlignment="Center">
+                      <TextBlock Classes="ellipsis" Text="{Binding Name}" />
+                      <local:SpaceBar Grid.Column="1" Value="{Binding Fraction}" Height="6" />
+                      <TextBlock Grid.Column="2" Classes="small" Text="{Binding Percent}" />
+                    </Grid>
+                    <TextBlock Grid.Column="1" Classes="metric" Text="{Binding Read}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Classes="metric" Text="{Binding Write}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="3" Classes="metric" Text="{Binding Busy}" VerticalAlignment="Center" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+      </Grid>
+      <TextBlock x:Name="Footer" Classes="small" Grid.Row="2" Text="Starting…" />
+    </Grid>
+  </ScrollViewer>
 </Window>

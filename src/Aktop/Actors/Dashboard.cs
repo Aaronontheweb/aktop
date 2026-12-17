@@ -126,7 +126,7 @@ internal sealed class Dashboard : ReceiveActor, IWithTimers
         {
             case VolumeStopped volume when volume.Actor.Equals(_volumeActors.GetValueOrDefault(volume.Id)):
                 _volumeActors.Remove(volume.Id);
-                _state = _state.ForgetVolume(volume.Id);
+                _state = _state.ForgetVolume(volume.Id, Stopwatch.GetTimestamp());
                 break;
             case ProcessStopped process when process.Actor.Equals(_processActors.GetValueOrDefault(process.Pid)):
                 _processActors.Remove(process.Pid);

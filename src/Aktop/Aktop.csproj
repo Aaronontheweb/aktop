@@ -18,5 +18,6 @@
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <RuntimeHostConfigurationOption Include="Akka.DynamicTypeLoading" Value="false" Trim="true" />
     <InternalsVisibleTo Include="Aktop.Tests" />
+    <AvaloniaResource Include="Fonts/*.ttf" />
   </ItemGroup>
 </Project>

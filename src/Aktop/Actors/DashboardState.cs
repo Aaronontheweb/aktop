@@ -5,92 +5,146 @@ using Aktop.Readers;
 namespace Aktop.Actors;
 
 internal readonly record struct HistoryPoint(long Timestamp, double? Value);
+internal readonly record struct CpuPoint(long Timestamp, CpuUsage Usage);
+internal readonly record struct DiskPoint(long Timestamp, double? Read, double? Written);
 
-internal sealed record DashboardFrame(
-    long Sequence,
-    CpuUsage? Cpu, MemoryReading? Memory, NetworkUsage? Network,
-    ImmutableArray<VolumeUsage> Volumes, ImmutableArray<ProcessUsage> Processes,
-    ImmutableArray<HistoryPoint> CpuHistory, ImmutableArray<HistoryPoint> MemoryHistory,
-    ImmutableArray<HistoryPoint> ReceivedHistory, ImmutableArray<HistoryPoint> SentHistory);
+internal sealed record DashboardFrame
+{
+    public long Sequence { get; init; }
+    public long Timestamp { get; init; }
+    public CpuUsage? Cpu { get; init; }
+    public MemoryReading? Memory { get; init; }
+    public NetworkUsage? Network { get; init; }
+    public ImmutableSortedDictionary<string, VolumeUsage> Volumes { get; init; } =
+        ImmutableSortedDictionary.Create<string, VolumeUsage>(StringComparer.Ordinal);
+    public ImmutableSortedDictionary<int, ProcessUsage> Processes { get; init; } =
+        ImmutableSortedDictionary<int, ProcessUsage>.Empty;
+    public ImmutableDictionary<int, ImmutableList<HistoryPoint>> ProcessHistory { get; init; } =
+        ImmutableDictionary<int, ImmutableList<HistoryPoint>>.Empty;
+    public int UnavailableProcesses { get; init; }
+    public ImmutableArray<CpuPoint> CpuHistory { get; init; } = [];
+    public ImmutableArray<HistoryPoint> MemoryHistory { get; init; } = [];
+    public ImmutableArray<HistoryPoint> ReceivedHistory { get; init; } = [];
+    public ImmutableArray<HistoryPoint> SentHistory { get; init; } = [];
+    public ImmutableArray<DiskPoint> DiskHistory { get; init; } = [];
+}
 
-// Everything the dashboard knows about the computer, kept apart from the actor so tests can drive it
-// without an actor system or a clock. Each method returns a new state; timestamps come from the caller.
+// Snapshots share their immutable collections with the state and with earlier frames.
 internal sealed record DashboardState
 {
     public static readonly TimeSpan HistoryLength = TimeSpan.FromSeconds(60);
     public static DashboardState Empty { get; } = new();
 
-    public CpuUsage? Cpu { get; private init; }
-    public MemoryReading? Memory { get; private init; }
-    public NetworkUsage? Network { get; private init; }
-    public ImmutableSortedDictionary<string, VolumeUsage> Volumes { get; private init; } =
-        ImmutableSortedDictionary.Create<string, VolumeUsage>(StringComparer.Ordinal);
-    public ImmutableSortedDictionary<int, ProcessUsage> Processes { get; private init; } =
-        ImmutableSortedDictionary<int, ProcessUsage>.Empty;
-    public ImmutableQueue<HistoryPoint> CpuHistory { get; private init; } = [];
-    public ImmutableQueue<HistoryPoint> MemoryHistory { get; private init; } = [];
-    public ImmutableQueue<HistoryPoint> ReceivedHistory { get; private init; } = [];
-    public ImmutableQueue<HistoryPoint> SentHistory { get; private init; } = [];
-
-    // True when the window hasn't seen the latest values yet.
+    private DashboardFrame Data { get; init; } = new();
+    private long? DiskBucket { get; init; }
+    public ImmutableSortedDictionary<int, ProcessUsage> Processes => Data.Processes;
+    public ImmutableArray<HistoryPoint> MemoryHistory => Data.MemoryHistory;
+    public ImmutableArray<HistoryPoint> ReceivedHistory => Data.ReceivedHistory;
+    public ImmutableArray<HistoryPoint> SentHistory => Data.SentHistory;
     public bool Changed { get; private init; }
-    public long Sequence { get; private init; }
 
     public DashboardState Record(SamplerReading reading, long now) => reading switch
     {
-        CpuUsage cpu => this with
+        CpuUsage cpu => Update(Data with { Cpu = cpu, CpuHistory = Trim(Data.CpuHistory, now, static p => p.Timestamp).Add(new(now, cpu)) }),
+        MemorySample memory => Update(Data with
         {
-            Cpu = cpu, CpuHistory = CpuHistory.Enqueue(new(now, cpu.TotalPercent)), Changed = true
-        },
-        MemorySample memory => this with
-        {
-            Memory = memory.Reading, MemoryHistory = MemoryHistory.Enqueue(new(now, memory.Reading.UsedBytes)),
-            Changed = true
-        },
-        NetworkUsage network => this with
+            Memory = memory.Reading, MemoryHistory = Trim(Data.MemoryHistory, now, static p => p.Timestamp).Add(new(now, memory.Reading.UsedBytes))
+        }),
+        NetworkUsage network => Update(Data with
         {
             Network = network,
-            ReceivedHistory = ReceivedHistory.Enqueue(new(now, network.ReceivedPerSecond)),
-            SentHistory = SentHistory.Enqueue(new(now, network.SentPerSecond)),
-            Changed = true
-        },
-        VolumeUsage volume => this with { Volumes = Volumes.SetItem(volume.Id, volume), Changed = true },
-        ProcessUsage process => this with { Processes = Processes.SetItem(process.Pid, process), Changed = true }
+            ReceivedHistory = Trim(Data.ReceivedHistory, now, static p => p.Timestamp).Add(new(now, network.ReceivedPerSecond)),
+            SentHistory = Trim(Data.SentHistory, now, static p => p.Timestamp).Add(new(now, network.SentPerSecond))
+        }),
+        VolumeUsage volume => RecordVolumes(Data.Volumes.SetItem(volume.Id, volume), now),
+        ProcessUsage process => RecordProcess(process, now)
     };
 
-    public DashboardState ForgetVolume(string id) =>
-        Volumes.ContainsKey(id) ? this with { Volumes = Volumes.Remove(id), Changed = true } : this;
+    private DashboardState RecordProcess(ProcessUsage process, long now)
+    {
+        var prior = Data.Processes.GetValueOrDefault(process.Pid);
+        var history = prior?.StartTime == process.StartTime
+            ? Data.ProcessHistory.GetValueOrDefault(process.Pid) ?? []
+            : ImmutableList<HistoryPoint>.Empty;
+        if (history.Count == 30)
+            history = history.RemoveAt(0);
+
+        return Update(Data with
+        {
+            Processes = Data.Processes.SetItem(process.Pid, process),
+            ProcessHistory = Data.ProcessHistory.SetItem(process.Pid, history.Add(new(now, process.CpuPercent))),
+            UnavailableProcesses = Data.UnavailableProcesses - Unavailable(prior) + Unavailable(process)
+        });
+    }
+
+    private static int Unavailable(ProcessUsage? process) =>
+        process is { CpuPercent: null, MemoryBytes: null, ReadPerSecond: null, WrittenPerSecond: null } ? 1 : 0;
 
     public DashboardState ForgetProcess(int pid) =>
-        Processes.ContainsKey(pid) ? this with { Processes = Processes.Remove(pid), Changed = true } : this;
+        Data.Processes.TryGetValue(pid, out var process)
+            ? Update(Data with
+            {
+                Processes = Data.Processes.Remove(pid),
+                ProcessHistory = Data.ProcessHistory.Remove(pid),
+                UnavailableProcesses = Data.UnavailableProcesses - Unavailable(process)
+            })
+            : this;
 
-    // A window that comes back needs the current values even if nothing new has arrived.
+    public DashboardState ForgetVolume(string id, long now) =>
+        Data.Volumes.ContainsKey(id) ? RecordVolumes(Data.Volumes.Remove(id), now) : this;
+
+    private DashboardState RecordVolumes(ImmutableSortedDictionary<string, VolumeUsage> volumes, long now)
+    {
+        double? read = null;
+        double? written = null;
+        foreach (var volume in volumes.Values)
+        {
+            if (volume.ReadPerSecond is { } r)
+                read = (read ?? 0) + r;
+            if (volume.WrittenPerSecond is { } w)
+                written = (written ?? 0) + w;
+        }
+
+        // Volume actors report independently. Keep the latest combined snapshot in each second.
+        var bucket = now / Stopwatch.Frequency;
+        var point = new DiskPoint(now, read, written);
+        var history = Trim(Data.DiskHistory, now, static p => p.Timestamp);
+        history = bucket == DiskBucket && !history.IsEmpty
+            ? history.SetItem(history.Length - 1, point)
+            : history.Add(point);
+        return Update(Data with { Volumes = volumes, DiskHistory = history }) with { DiskBucket = bucket };
+    }
+
+    private DashboardState Update(DashboardFrame data) => this with { Data = data, Changed = true };
+
     public DashboardState MarkChanged() => this with { Changed = true };
 
     public (DashboardState State, DashboardFrame Frame) TakeFrame(long now)
     {
         var trimmed = Trim(now);
-        var next = trimmed with { Sequence = Sequence + 1, Changed = false };
-        var frame = new DashboardFrame(next.Sequence, Cpu, Memory, Network,
-            [.. Volumes.Values], [.. Processes.Values],
-            [.. trimmed.CpuHistory], [.. trimmed.MemoryHistory], [.. trimmed.ReceivedHistory], [.. trimmed.SentHistory]);
-        return (next, frame);
+        var frame = trimmed.Data with { Sequence = Data.Sequence + 1, Timestamp = now };
+        return (trimmed with { Data = frame, Changed = false }, frame);
     }
 
-    // Points older than the history window drop off; that alone is a change worth drawing.
     public DashboardState Trim(long now)
     {
-        var (cpu, memory, received, sent) =
-            (Trim(CpuHistory, now), Trim(MemoryHistory, now), Trim(ReceivedHistory, now), Trim(SentHistory, now));
-        return cpu == CpuHistory && memory == MemoryHistory && received == ReceivedHistory && sent == SentHistory
+        var cpu = Trim(Data.CpuHistory, now, static p => p.Timestamp);
+        var memory = Trim(Data.MemoryHistory, now, static p => p.Timestamp);
+        var received = Trim(Data.ReceivedHistory, now, static p => p.Timestamp);
+        var sent = Trim(Data.SentHistory, now, static p => p.Timestamp);
+        var disk = Trim(Data.DiskHistory, now, static p => p.Timestamp);
+        return cpu == Data.CpuHistory && memory == Data.MemoryHistory && received == Data.ReceivedHistory &&
+               sent == Data.SentHistory && disk == Data.DiskHistory
             ? this
-            : this with { CpuHistory = cpu, MemoryHistory = memory, ReceivedHistory = received, SentHistory = sent, Changed = true };
+            : Update(Data with { CpuHistory = cpu, MemoryHistory = memory, ReceivedHistory = received,
+                SentHistory = sent, DiskHistory = disk });
     }
 
-    private static ImmutableQueue<HistoryPoint> Trim(ImmutableQueue<HistoryPoint> history, long now)
+    private static ImmutableArray<T> Trim<T>(ImmutableArray<T> history, long now, Func<T, long> timestamp)
     {
-        while (!history.IsEmpty && Stopwatch.GetElapsedTime(history.Peek().Timestamp, now) > HistoryLength)
-            history = history.Dequeue();
-        return history;
+        var expired = 0;
+        while (expired < history.Length && Stopwatch.GetElapsedTime(timestamp(history[expired]), now) > HistoryLength)
+            expired++;
+        return expired == 0 ? history : history.RemoveRange(0, expired);
     }
 }
