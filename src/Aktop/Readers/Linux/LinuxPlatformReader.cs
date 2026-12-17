@@ -1,0 +1,26 @@
+using System.Runtime.InteropServices;
+
+namespace Aktop.Readers.Linux;
+
+internal sealed class LinuxPlatformReader : IPlatformReader
+{
+    public PlatformInfo Read()
+    {
+        var uptime = ProcUptime.Parse(LinuxFiles.ReadOptional("/proc/uptime") ?? "");
+        var bootTime = uptime is { } elapsed ? DateTimeOffset.UtcNow - elapsed : LinuxCpuReader.ReadBootTime();
+        return new PlatformInfo(
+            OsRelease.Parse(LinuxFiles.ReadOptional("/etc/os-release") ?? ""),
+            LinuxFiles.ReadOptional("/proc/sys/kernel/osrelease")?.Trim(),
+            RuntimeInformation.OSArchitecture.ToString(),
+            CpuInfo.Parse(LinuxFiles.ReadOptional("/proc/cpuinfo") ?? ""),
+            Environment.ProcessorCount,
+            bootTime)
+        {
+            Limits =
+            [
+                "Disk I/O of other users' processes needs root, so it shows n/a.",
+                "Network use per process needs extra rights, so aktop leaves it out."
+            ]
+        };
+    }
+}
