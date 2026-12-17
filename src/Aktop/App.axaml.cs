@@ -1,6 +1,7 @@
 using Akka.Actor;
 using Akka.Hosting;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Aktop.Actors;
@@ -54,8 +55,25 @@ internal sealed partial class App(long startedAt) : Application
                 var system = host.Services.GetRequiredService<ActorSystem>();
                 var dashboard = host.Services.GetRequiredService<ActorRegistry>().Get<Dashboard>();
                 // Actor creation captures the UI thread's synchronization context for the dispatcher.
-                system.ActorOf(WindowActor.CreateProps(window, dashboard), "window");
-                await closing;
+                var windowActor = system.ActorOf(WindowActor.CreateProps(window, dashboard), "window");
+
+                // A minimized window needs no frames; the dashboard keeps recording history meanwhile.
+                void OnWindowStateChanged(object? sender, AvaloniaPropertyChangedEventArgs change)
+                {
+                    if (change.Property == Window.WindowStateProperty)
+                        dashboard.Tell(window.WindowState == WindowState.Minimized
+                            ? WindowHidden.Instance : WindowShown.Instance, windowActor);
+                }
+
+                window.PropertyChanged += OnWindowStateChanged;
+                try
+                {
+                    await closing;
+                }
+                finally
+                {
+                    window.PropertyChanged -= OnWindowStateChanged;
+                }
             }
             finally
             {

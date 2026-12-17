@@ -5,20 +5,20 @@ using Aktop.Readers;
 namespace Aktop.Actors;
 
 internal sealed record CpuUsage(
-    double? TotalPercent, double? UserPercent, double? SystemPercent, ImmutableArray<CoreUsage> Cores) : DashboardMessage;
+    double? TotalPercent, double? UserPercent, double? SystemPercent, ImmutableArray<CoreUsage> Cores) : SamplerReading;
 internal readonly record struct CoreUsage(string Id, double? Percent);
-internal sealed record MemorySample(MemoryReading Reading) : DashboardMessage;
+internal sealed record MemorySample(MemoryReading Reading) : SamplerReading;
 internal sealed record NetworkUsage(
-    double? ReceivedPerSecond, double? SentPerSecond, ImmutableArray<InterfaceUsage> Interfaces) : DashboardMessage;
+    double? ReceivedPerSecond, double? SentPerSecond, ImmutableArray<InterfaceUsage> Interfaces) : SamplerReading;
 internal readonly record struct InterfaceUsage(
     string Id, double? ReceivedPerSecond, double? SentPerSecond, ulong? Errors = null, ulong? Drops = null,
     bool IsLoopback = false);
 internal sealed record VolumeUsage(
     string Id, string? Name, ulong? UsedBytes, ulong? TotalBytes,
-    double? ReadPerSecond, double? WrittenPerSecond, double? BusyPercent) : DashboardMessage;
+    double? ReadPerSecond, double? WrittenPerSecond, double? BusyPercent) : SamplerReading;
 internal sealed record ProcessUsage(
     int Pid, DateTimeOffset? StartTime, string? Name, string? Owner, int? ThreadCount, ulong? MemoryBytes,
-    double? CpuPercent, double? ReadPerSecond, double? WrittenPerSecond) : DashboardMessage;
+    double? CpuPercent, double? ReadPerSecond, double? WrittenPerSecond) : SamplerReading;
 
 internal sealed class CpuSampler(ICpuReader reader, IActorRef dashboard, TimeSpan interval) : PollingActor(interval)
 {
