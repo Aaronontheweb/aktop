@@ -1,0 +1,51 @@
+name: Publish Native AOT
+description: >
+  Publishes aktop as a Native AOT binary for one runtime, fails on any trim or
+  AOT warning, and checks that the binary starts.
+
+inputs:
+  rid:
+    description: Runtime identifier, such as linux-x64.
+    required: true
+
+outputs:
+  directory:
+    description: Folder holding the published binary.
+    value: out/${{ inputs.rid }}
+
+runs:
+  using: composite
+  steps:
+    - name: "Install a virtual display"
+      if: runner.os == 'Linux'
+      shell: bash
+      run: command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
+
+    - name: "Publish Native AOT"
+      shell: bash
+      run: |
+        dotnet publish src/Aktop/Aktop.csproj -c Release -r ${{ inputs.rid }} \
+          -p:PublishAot=true -p:TrimmerSingleWarn=false -o out/${{ inputs.rid }} 2>&1 | tee publish.log
+        test "${PIPESTATUS[0]}" -eq 0
+        if grep -E 'IL[23][0-9]{3}' publish.log; then
+          echo "::error::Native AOT publish reported trim or AOT warnings"
+          exit 1
+        fi
+        # Debug symbols are large and not part of what we ship.
+        find out/${{ inputs.rid }} \( -name '*.dbg' -o -name '*.pdb' -o -name '*.dSYM' \) -prune -exec rm -rf {} +
+
+    - name: "Check that the binary starts"
+      shell: pwsh
+      run: |
+        $exe = Join-Path 'out/${{ inputs.rid }}' ($IsWindows ? 'aktop.exe' : 'aktop')
+        $app = $IsLinux `
+          ? (Start-Process xvfb-run -ArgumentList @('-a', $exe) -PassThru) `
+          : (Start-Process $exe -PassThru)
+        # A crash during startup ends the process; still running after 10 s is a pass.
+        Start-Sleep -Seconds 10
+        if ($app.HasExited) {
+          Write-Error "aktop exited during startup with code $($app.ExitCode)"
+          exit 1
+        }
+        Stop-Process -Name aktop -ErrorAction SilentlyContinue
+        Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
