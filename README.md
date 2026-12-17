@@ -80,4 +80,4 @@ The path to the first release is in the [roadmap, #22](https://github.com/Aarono
 
 ## License
 
-Apache 2.0. See [`LICENSE`](LICENSE).
+Apache 2.0. Copyright 2026 [Aaron Stannard](https://aaronstannard.com/). See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
