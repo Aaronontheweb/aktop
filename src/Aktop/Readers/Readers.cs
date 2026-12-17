@@ -94,7 +94,9 @@ internal sealed record ReaderSet(
                 new Windows.WindowsNetworkReader(), new Windows.WindowsVolumeReader(), new Windows.WindowsProcessReader());
 
         if (OperatingSystem.IsMacOS())
-            return Unavailable(); // macOS readers: #16
+            return new ReaderSet(
+                new MacOS.MacOSPlatformReader(), new MacOS.MacOSCpuReader(), new MacOS.MacOSMemoryReader(),
+                new MacOS.MacOSNetworkReader(), new MacOS.MacOSVolumeReader(), new MacOS.MacOSProcessReader());
 
         return Unavailable();
     }
