@@ -78,6 +78,19 @@ A restarted sampler loses its last counters, so its next reading is a new baseli
 
 The dashboard ticks at 10 frames a second. If something changed, it builds one immutable frame and posts it to the UI thread. The UI replies when the frame is applied, and the dashboard sends no other until then. A slow UI gets fewer frames, and no actor ever waits for it. Avalonia animates between frames at display rate.
 
+The dashboard switches behaviour with `Become`, because what it does with a message depends on where it is:
+
+| Behaviour | Draw tick | Ack | Window minimized | Window restored |
+|---|---|---|---|---|
+| Waiting for window | ignore | ignore | ignore | ignore |
+| Showing | send a frame if anything changed, then await its ack | ignore (stale) | stop the draw timer, go hidden | ignore |
+| Awaiting ack | ignore | the matching ack returns to showing | stop the draw timer, go hidden | ignore |
+| Hidden | none: the timer is stopped | ignore | ignore | redraw now, restart the timer |
+
+Every behaviour records readings and stopped samplers, so history keeps growing while the window is busy or minimized. A `WindowReady` from a restarted window actor starts the showing state again, since the frame it was applying is lost.
+
+Each behaviour is one exhaustive switch over the closed `DashboardMessage` hierarchy, so a new message fails the build until every behaviour handles it. The state itself (latest readings, history, frame numbers) lives in `DashboardState`, an immutable record the actor replaces on each change. Tests drive it with plain timestamps, without an actor system.
+
 ## What the window shows
 
 The computer: platform (OS and version, architecture, CPU model), uptime, CPU, memory, network, disks and processes. One footer line covers the app itself: AOT or JIT build, startup time and memory use.

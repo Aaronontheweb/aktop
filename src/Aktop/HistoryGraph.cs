@@ -41,8 +41,8 @@ internal sealed class HistoryGraph : Control
             }
 
             var age = Stopwatch.GetElapsedTime(sample.Timestamp, now);
-            hasVisiblePoint |= age <= Dashboard.HistoryLength;
-            var x = Bounds.Width * (1 - age / Dashboard.HistoryLength);
+            hasVisiblePoint |= age <= DashboardState.HistoryLength;
+            var x = Bounds.Width * (1 - age / DashboardState.HistoryLength);
             var y = (Bounds.Height - 1) * (1 - Math.Clamp(value / max, 0, 1));
             var point = new Point(x, y);
             if (previous is { } start)

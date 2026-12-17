@@ -1,26 +1,37 @@
-using System.Collections.Immutable;
 using System.Diagnostics;
 using Akka.Actor;
-using Aktop.Readers;
 
 namespace Aktop.Actors;
 
-// The compiler checks that the dashboard's switch expression handles every message in this hierarchy.
+// Every message the dashboard accepts. Each behaviour below is one exhaustive switch over this
+// hierarchy, so adding a message fails the build until every behaviour decides what to do with it.
 internal closed record DashboardMessage;
 
-internal readonly record struct HistoryPoint(long Timestamp, double? Value);
-internal sealed record DashboardFrame(
-    long Sequence,
-    CpuUsage? Cpu, MemoryReading? Memory, NetworkUsage? Network,
-    ImmutableArray<VolumeUsage> Volumes, ImmutableArray<ProcessUsage> Processes,
-    ImmutableArray<HistoryPoint> CpuHistory, ImmutableArray<HistoryPoint> MemoryHistory,
-    ImmutableArray<HistoryPoint> ReceivedHistory, ImmutableArray<HistoryPoint> SentHistory);
+// What the samplers report. Every behaviour records these the same way.
+internal closed record SamplerReading : DashboardMessage;
+
 internal sealed record FrameApplied(long Sequence) : DashboardMessage;
 internal sealed record WindowReady : DashboardMessage
 {
     public static WindowReady Instance { get; } = new();
 }
+internal sealed record WindowHidden : DashboardMessage
+{
+    public static WindowHidden Instance { get; } = new();
+}
+internal sealed record WindowShown : DashboardMessage
+{
+    public static WindowShown Instance { get; } = new();
+}
 
+// The dashboard collects readings and sends the window one frame at a time. Its state lives in
+// DashboardState; the actor decides what to do with each message, and that depends on where it is:
+//
+//   WaitingForWindow --WindowReady--> Showing --Draw (changed)--> AwaitingAck --FrameApplied--> Showing
+//   Showing or AwaitingAck --WindowHidden--> Hidden --WindowShown--> Showing
+//
+// Readings and stopped samplers are recorded in every behaviour, so history keeps growing while
+// the window is hidden or busy.
 internal sealed class Dashboard : ReceiveActor, IWithTimers
 {
     private sealed record Draw : DashboardMessage
@@ -28,153 +39,149 @@ internal sealed class Dashboard : ReceiveActor, IWithTimers
         public static Draw Tick { get; } = new();
     }
 
-    private sealed record VolumeStopped(string Id, IActorRef Actor) : DashboardMessage;
-    private sealed record ProcessStopped(int Pid, IActorRef Actor) : DashboardMessage;
-
-    public static readonly TimeSpan HistoryLength = TimeSpan.FromSeconds(60);
+    private closed record SamplerStopped : DashboardMessage;
+    private sealed record VolumeStopped(string Id, IActorRef Actor) : SamplerStopped;
+    private sealed record ProcessStopped(int Pid, IActorRef Actor) : SamplerStopped;
 
     private readonly TimeSpan _interval;
-    private readonly Dictionary<string, (IActorRef Actor, VolumeUsage Reading)> _volumes = new();
-    private readonly Dictionary<int, (IActorRef Actor, ProcessUsage Reading)> _processes = new();
-    private readonly Queue<HistoryPoint> _cpuHistory = new();
-    private readonly Queue<HistoryPoint> _memoryHistory = new();
-    private readonly Queue<HistoryPoint> _receivedHistory = new();
-    private readonly Queue<HistoryPoint> _sentHistory = new();
-    private CpuUsage? _cpu;
-    private MemoryReading? _memory;
-    private NetworkUsage? _network;
-    private bool _changed;
-    private long _sequence;
-    private long? _inFlight;
-    private IActorRef? _window;
+    // Which actor owns each row, so a late stop notice from a replaced actor removes nothing.
+    private readonly Dictionary<string, IActorRef> _volumeActors = new();
+    private readonly Dictionary<int, IActorRef> _processActors = new();
+    private DashboardState _state = DashboardState.Empty;
+    private IActorRef _window = ActorRefs.Nobody;
 
     public Dashboard(TimeSpan interval)
     {
         _interval = interval;
-
-        Receive<DashboardMessage>(message => message switch
-        {
-            CpuUsage reading => Update(reading),
-            MemorySample sample => Update(sample.Reading),
-            NetworkUsage reading => Update(reading),
-            VolumeUsage reading => Update(reading),
-            ProcessUsage reading => Update(reading),
-            VolumeStopped stopped => Remove(stopped),
-            ProcessStopped stopped => Remove(stopped),
-            WindowReady => AttachWindow(),
-            FrameApplied ack => AcknowledgeFrame(ack),
-            Draw => DrawFrame()
-        });
+        Become(WaitingForWindow);
     }
 
     public ITimerScheduler Timers { get; set; } = null!;
 
-    protected override void PreStart() => Timers.StartPeriodicTimer(Draw.Tick, Draw.Tick, _interval);
-
-    // Each handler returns true to mark the message as handled, even when it needs no action.
-    private bool Update(CpuUsage reading)
+    // No window yet: there is nothing to draw on.
+    private void WaitingForWindow() => Receive<DashboardMessage>(message => message switch
     {
-        _cpu = reading;
-        Remember(_cpuHistory, reading.TotalPercent, Stopwatch.GetTimestamp());
+        SamplerReading reading => Record(reading),
+        SamplerStopped stopped => Forget(stopped),
+        WindowReady => AttachWindow(),
+        Draw or FrameApplied or WindowHidden or WindowShown => Ignore()
+    });
+
+    // The window is visible and idle: draw a frame on the next tick if anything changed.
+    private void Showing() => Receive<DashboardMessage>(message => message switch
+    {
+        SamplerReading reading => Record(reading),
+        SamplerStopped stopped => Forget(stopped),
+        Draw => DrawFrame(),
+        WindowHidden => Hide(),
+        WindowReady => AttachWindow(),
+        // An ack for a frame sent before the window was hidden or restarted.
+        FrameApplied or WindowShown => Ignore()
+    });
+
+    // A frame is on its way. Send nothing else until the window says it applied this one, so a
+    // slow UI gets fewer frames and no actor waits for it.
+    private Action AwaitingAck(long sequence) => () => Receive<DashboardMessage>(message => message switch
+    {
+        SamplerReading reading => Record(reading),
+        SamplerStopped stopped => Forget(stopped),
+        FrameApplied ack when ack.Sequence == sequence && Sender.Equals(_window) => Acknowledged(),
+        WindowHidden => Hide(),
+        // A restarted window actor lost the frame, so start again.
+        WindowReady => AttachWindow(),
+        Draw or FrameApplied or WindowShown => Ignore()
+    });
+
+    // The window is minimized: keep recording history, stop drawing.
+    private void Hidden() => Receive<DashboardMessage>(message => message switch
+    {
+        SamplerReading reading => Record(reading),
+        SamplerStopped stopped => Forget(stopped),
+        WindowShown => Show(),
+        WindowReady => Remember(Sender),
+        Draw or FrameApplied or WindowHidden => Ignore()
+    });
+
+    private bool Record(SamplerReading reading)
+    {
+        switch (reading)
+        {
+            case VolumeUsage volume when !Sender.Equals(_volumeActors.GetValueOrDefault(volume.Id)):
+                _volumeActors[volume.Id] = Sender;
+                Context.WatchWith(Sender, new VolumeStopped(volume.Id, Sender));
+                break;
+            case ProcessUsage process when !Sender.Equals(_processActors.GetValueOrDefault(process.Pid)):
+                _processActors[process.Pid] = Sender;
+                Context.WatchWith(Sender, new ProcessStopped(process.Pid, Sender));
+                break;
+        }
+
+        _state = _state.Record(reading, Stopwatch.GetTimestamp());
         return true;
     }
 
-    private bool Update(MemoryReading reading)
+    private bool Forget(SamplerStopped stopped)
     {
-        _memory = reading;
-        Remember(_memoryHistory, reading.UsedBytes, Stopwatch.GetTimestamp());
-        return true;
-    }
-
-    private bool Update(NetworkUsage reading)
-    {
-        _network = reading;
-        var now = Stopwatch.GetTimestamp();
-        Remember(_receivedHistory, reading.ReceivedPerSecond, now);
-        Remember(_sentHistory, reading.SentPerSecond, now);
-        return true;
-    }
-
-    private bool Update(VolumeUsage reading)
-    {
-        if (_volumes.GetValueOrDefault(reading.Id).Actor != Sender)
-            Context.WatchWith(Sender, new VolumeStopped(reading.Id, Sender));
-        _volumes[reading.Id] = (Sender, reading);
-        _changed = true;
-        return true;
-    }
-
-    private bool Update(ProcessUsage reading)
-    {
-        if (_processes.GetValueOrDefault(reading.Pid).Actor != Sender)
-            Context.WatchWith(Sender, new ProcessStopped(reading.Pid, Sender));
-        _processes[reading.Pid] = (Sender, reading);
-        _changed = true;
-        return true;
-    }
-
-    private bool Remove(VolumeStopped stopped)
-    {
-        if (_volumes.GetValueOrDefault(stopped.Id).Actor == stopped.Actor)
-            _changed |= _volumes.Remove(stopped.Id);
-        return true;
-    }
-
-    private bool Remove(ProcessStopped stopped)
-    {
-        if (_processes.GetValueOrDefault(stopped.Pid).Actor == stopped.Actor)
-            _changed |= _processes.Remove(stopped.Pid);
+        switch (stopped)
+        {
+            case VolumeStopped volume when volume.Actor.Equals(_volumeActors.GetValueOrDefault(volume.Id)):
+                _volumeActors.Remove(volume.Id);
+                _state = _state.ForgetVolume(volume.Id);
+                break;
+            case ProcessStopped process when process.Actor.Equals(_processActors.GetValueOrDefault(process.Pid)):
+                _processActors.Remove(process.Pid);
+                _state = _state.ForgetProcess(process.Pid);
+                break;
+        }
         return true;
     }
 
     private bool AttachWindow()
     {
-        _window = Sender;
-        _changed |= _inFlight.HasValue;
-        _inFlight = null;
+        Remember(Sender);
+        return Show();
+    }
+
+    private bool Remember(IActorRef window)
+    {
+        _window = window;
         return true;
     }
 
-    private bool AcknowledgeFrame(FrameApplied ack)
+    private bool Acknowledged()
     {
-        if (Sender == _window && ack.Sequence == _inFlight)
-            _inFlight = null;
+        Become(Showing);
+        return true;
+    }
+
+    // Attaching or unhiding: the window needs the current values now, even if nothing new arrived.
+    private bool Show()
+    {
+        _state = _state.MarkChanged();
+        Timers.StartPeriodicTimer(Draw.Tick, Draw.Tick, TimeSpan.Zero, _interval);
+        Become(Showing);
+        return true;
+    }
+
+    private bool Hide()
+    {
+        Timers.Cancel(Draw.Tick);
+        Become(Hidden);
         return true;
     }
 
     private bool DrawFrame()
     {
         var now = Stopwatch.GetTimestamp();
-        Trim(_cpuHistory, now);
-        Trim(_memoryHistory, now);
-        Trim(_receivedHistory, now);
-        Trim(_sentHistory, now);
-        if (_window is null || !_changed || _inFlight.HasValue)
+        _state = _state.Trim(now);
+        if (!_state.Changed)
             return true;
 
-        var frame = new DashboardFrame(++_sequence, _cpu, _memory, _network,
-            [.. _volumes.Values.Select(row => row.Reading).OrderBy(row => row.Id, StringComparer.Ordinal)],
-            [.. _processes.Values.Select(row => row.Reading).OrderBy(row => row.Pid)],
-            [.. _cpuHistory], [.. _memoryHistory], [.. _receivedHistory], [.. _sentHistory]);
-
-        _changed = false;
-        _inFlight = frame.Sequence;
+        (_state, var frame) = _state.TakeFrame(now);
         _window.Tell(frame, Self);
+        Become(AwaitingAck(frame.Sequence));
         return true;
     }
 
-    private void Remember(Queue<HistoryPoint> history, double? value, long now)
-    {
-        history.Enqueue(new HistoryPoint(now, value));
-        _changed = true;
-    }
-
-    private void Trim(Queue<HistoryPoint> history, long now)
-    {
-        while (history.TryPeek(out var point) && Stopwatch.GetElapsedTime(point.Timestamp, now) > HistoryLength)
-        {
-            history.Dequeue();
-            _changed = true;
-        }
-    }
+    private static bool Ignore() => true;
 }

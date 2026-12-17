@@ -320,6 +320,41 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
     }
 
     [Fact]
+    public async Task A_hidden_window_gets_no_frames_but_history_keeps_growing_until_it_is_shown()
+    {
+        var ui = CreateTestProbe();
+        var dashboard = Sys.ActorOf(Props.Create<Dashboard>(FrameInterval));
+        ui.Send(dashboard, WindowReady.Instance);
+        ui.Send(dashboard, new MemorySample(new MemoryReading(10, 100, null, null)));
+        var first = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
+
+        ui.Send(dashboard, WindowHidden.Instance);
+        ui.Send(dashboard, new FrameApplied(first.Sequence));
+        ui.Send(dashboard, new MemorySample(new MemoryReading(20, 100, null, null)));
+        ui.Send(dashboard, new MemorySample(new MemoryReading(30, 100, null, null)));
+        await ui.ExpectNoMsgAsync(FrameInterval * 5);
+
+        ui.Send(dashboard, WindowShown.Instance);
+        var shown = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
+        Assert.Equal(first.Sequence + 1, shown.Sequence);
+        Assert.Equal(new double?[] { 10, 20, 30 }, shown.MemoryHistory.Select(point => point.Value));
+    }
+
+    [Fact]
+    public async Task A_restarted_window_gets_a_new_frame_even_while_one_is_unacknowledged()
+    {
+        var ui = CreateTestProbe();
+        var dashboard = Sys.ActorOf(Props.Create<Dashboard>(FrameInterval));
+        ui.Send(dashboard, WindowReady.Instance);
+        var lost = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
+
+        // No ack for the first frame: the window actor restarted and says it is ready again.
+        ui.Send(dashboard, WindowReady.Instance);
+        var next = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
+        Assert.Equal(lost.Sequence + 1, next.Sequence);
+    }
+
+    [Fact]
     public async Task The_dashboard_waits_for_the_window_before_sending_its_first_frame()
     {
         var ui = CreateTestProbe();
