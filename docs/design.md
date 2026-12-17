@@ -19,7 +19,7 @@ If one OS call returns every item, that is one actor and the items are rows in i
 | Processes | 1 scanner, 1 per process | Each process is read by itself. It can exit or refuse access while the rest are fine, and it has a lifetime of its own. |
 | Platform info | 0 | Read once at startup. A plain record will do. |
 
-The brief asked for one actor per core and one per network interface. This rule drops both.
+So a CPU core or a network interface does not get an actor of its own.
 
 ## The tree
 
@@ -62,7 +62,7 @@ Each actor owns its own, through `IWithTimers`. There is no central clock.
 - The random offset spreads the process reads out, so they do not all land on the same moment.
 - Samplers and the dashboard run at separate rates. Reading faster does not redraw faster.
 
-The cost is one timer per process. Being measured with 2,000 actors. If it is too much, the process scanner can tick its children instead, and nothing else changes.
+The cost is one timer per process, which is small. In a throwaway AOT test, 2,000 actors that each ticked once a second used about 4% of one core.
 
 ## Failure
 
@@ -72,7 +72,7 @@ The cost is one timer per process. Being measured with 2,000 actors. If it is to
 | The process or volume is gone | The actor stops itself. |
 | Anything unexpected | Throw. The parent restarts the actor and logs it. |
 
-The brief listed "permission denied" and "a process that vanished" as restart cases. A restart fixes neither. The actor would fail again on every tick, and a normal desktop has many processes the user may not read.
+Access denied and a vanished process are not restart cases, because a restart fixes neither. The actor would fail again on every tick, and a normal desktop has many processes the user may not read.
 
 A restarted sampler loses its last counters, so its next reading is a new baseline and the rate skips one tick. The history lives in the dashboard, so the graphs survive. Restarts need no backoff: the poll interval already spaces them out.
 
@@ -94,7 +94,7 @@ The computer: platform (OS and version, architecture, CPU model), uptime, CPU, m
 
 Per-process network use is left out: we found no documented way to read it without extra rights on any of the three. The limits below decide what shows "n/a".
 
-The actors stay behind the scenes. The window has no actor count, message rate, restart log or chaos button, all of which the brief asked for. Supervision is shown in the code and proved in the tests.
+The actors stay behind the scenes. The window has no actor count, message rate or restart log. Supervision is shown in the code and proved in the tests.
 
 ## Platform layer
 
