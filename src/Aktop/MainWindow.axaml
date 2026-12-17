@@ -1,0 +1,31 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:Aktop"
+        x:Class="Aktop.MainWindow"
+        x:DataType="local:WindowReading"
+        Title="aktop" Width="850" Height="740">
+  <DockPanel Margin="12">
+    <TextBlock DockPanel.Dock="Top" Text="{Binding Computer}" />
+    <TextBlock DockPanel.Dock="Top" Text="{Binding Uptime}" />
+    <TextBlock DockPanel.Dock="Bottom" Text="{Binding Footer}" />
+    <ScrollViewer>
+      <StackPanel Spacing="6">
+        <TextBlock Text="{Binding Cpu}" />
+        <ItemsControl ItemsSource="{Binding Cores}" />
+        <local:HistoryGraph Height="26" Series="{Binding CpuHistory}" />
+        <TextBlock Text="{Binding Memory}" />
+        <local:HistoryGraph Height="26" Series="{Binding MemoryHistory}" />
+        <TextBlock Text="{Binding Network}" />
+        <ItemsControl ItemsSource="{Binding Interfaces}" />
+        <TextBlock Text="Received · last 60 seconds" />
+        <local:HistoryGraph Height="26" Series="{Binding ReceivedHistory}" />
+        <TextBlock Text="Sent · last 60 seconds" />
+        <local:HistoryGraph Height="26" Series="{Binding SentHistory}" />
+        <TextBlock Text="{Binding VolumesHeading}" />
+        <ItemsControl ItemsSource="{Binding Volumes}" />
+        <TextBlock Text="{Binding ProcessesHeading}" />
+        <ItemsControl ItemsSource="{Binding Processes}" />
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>
