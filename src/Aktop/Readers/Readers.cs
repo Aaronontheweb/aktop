@@ -87,7 +87,9 @@ internal sealed record ReaderSet(
             return Unavailable(); // Linux readers: #14
 
         if (OperatingSystem.IsWindows())
-            return Unavailable(); // Windows readers: #15
+            return new ReaderSet(
+                new Windows.WindowsPlatformReader(), new Windows.WindowsCpuReader(), new Windows.WindowsMemoryReader(),
+                new Windows.WindowsNetworkReader(), new Windows.WindowsVolumeReader(), new Windows.WindowsProcessReader());
 
         if (OperatingSystem.IsMacOS())
             return Unavailable(); // macOS readers: #16
