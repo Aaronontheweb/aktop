@@ -18,7 +18,7 @@ internal sealed class LinuxPlatformReader : IPlatformReader
         {
             Limits =
             [
-                "Disk I/O of other users' processes needs root, so it shows n/a.",
+                "Disk I/O of other users' processes shows n/a without extra rights.",
                 "Network use per process needs extra rights, so aktop leaves it out."
             ]
         };

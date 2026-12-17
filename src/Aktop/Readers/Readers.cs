@@ -71,6 +71,8 @@ internal sealed record PlatformInfo(
     string? OsName, string? KernelVersion, string Architecture, string? CpuModel, int LogicalCores,
     DateTimeOffset? BootTime)
 {
+    public const string FullAccessUrl = "https://github.com/Aaronontheweb/aktop/blob/dev/docs/full-access.md";
+
     // What this OS won't show without extra rights, or doesn't have at all, in plain words.
     // These are fixed per OS, so they are stated once here rather than on every reading.
     public ImmutableArray<string> Limits { get; init; } = [];
