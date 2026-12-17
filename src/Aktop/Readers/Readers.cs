@@ -69,7 +69,12 @@ internal sealed record ProcessCounters(
 
 internal sealed record PlatformInfo(
     string? OsName, string? KernelVersion, string Architecture, string? CpuModel, int LogicalCores,
-    DateTimeOffset? BootTime);
+    DateTimeOffset? BootTime)
+{
+    // What this OS won't show without extra rights, or doesn't have at all, in plain words.
+    // These are fixed per OS, so they are stated once here rather than on every reading.
+    public ImmutableArray<string> Limits { get; init; } = [];
+}
 
 internal sealed record ReaderSet(
     IPlatformReader Platform, ICpuReader Cpu, IMemoryReader Memory, INetworkReader Network,
@@ -101,7 +106,10 @@ internal sealed class UnavailableReaders
     : IPlatformReader, ICpuReader, IMemoryReader, INetworkReader, IVolumeReader, IProcessReader
 {
     PlatformInfo IPlatformReader.Read() => new(
-        null, null, RuntimeInformation.OSArchitecture.ToString(), null, Environment.ProcessorCount, null);
+        null, null, RuntimeInformation.OSArchitecture.ToString(), null, Environment.ProcessorCount, null)
+    {
+        Limits = ["aktop can't read this OS yet, so every value shows n/a."]
+    };
     CpuCounters ICpuReader.Read() => new(default, []);
     MemoryReading IMemoryReader.Read() => new(null, null, null, null);
     NetworkCounters INetworkReader.Read() => new(default, []);
