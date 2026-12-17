@@ -3,7 +3,7 @@ using Aktop.Readers;
 
 namespace Aktop.Tests;
 
-internal sealed class FakeReaders : ICpuReader, IMemoryReader, INetworkReader, IVolumeReader, IProcessReader
+internal sealed class FakeReaders : IPlatformReader, ICpuReader, IMemoryReader, INetworkReader, IVolumeReader, IProcessReader
 {
     public static readonly DateTimeOffset Start = DateTimeOffset.UnixEpoch;
 
@@ -14,8 +14,9 @@ internal sealed class FakeReaders : ICpuReader, IMemoryReader, INetworkReader, I
     public volatile Func<string, VolumeReadResult> Volume = _ => Gone.Instance;
     public volatile Func<int, ProcessReadResult> Process = _ => Gone.Instance;
 
-    public ReaderSet All => new(this, this, this, this, this);
+    public ReaderSet All => new(this, this, this, this, this, this);
 
+    PlatformInfo IPlatformReader.Read() => new("Test OS", "1.0", "X64", "Test CPU", 4, Start);
     CpuCounters ICpuReader.Read() => Cpu();
     NetworkCounters INetworkReader.Read() => Network();
     MemoryReading IMemoryReader.Read() => new(null, null, null, null);

@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Aktop.Actors;
+using Aktop.Readers;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Aktop;
@@ -16,11 +17,12 @@ internal sealed partial class App(long startedAt) : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var window = new MainWindow(startedAt);
+            var readers = ReaderSet.Select();
+            var window = new MainWindow(startedAt, readers.Platform.Read());
             var closing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var hostTask = Task.CompletedTask;
             desktop.MainWindow = window;
-            window.Opened += (_, _) => hostTask = RunHostAsync(window, closing.Task);
+            window.Opened += (_, _) => hostTask = RunHostAsync(window, readers, closing.Task);
             window.Closing += async (_, args) =>
             {
                 if (hostTask.IsCompleted)
@@ -38,11 +40,11 @@ internal sealed partial class App(long startedAt) : Application
         base.OnFrameworkInitializationCompleted();
     }
 
-    private static async Task RunHostAsync(MainWindow window, Task closing)
+    private static async Task RunHostAsync(MainWindow window, ReaderSet readers, Task closing)
     {
         try
         {
-            using var host = MonitorHost.Build();
+            using var host = MonitorHost.Build(readers);
             try
             {
                 await host.StartAsync();
