@@ -20,17 +20,25 @@ internal interface INetworkReader
 internal interface IVolumeReader
 {
     ImmutableArray<string> ListVolumes();
-    VolumeCounters? ReadVolume(string id);
+    VolumeReadResult ReadVolume(string id);
 }
 
 internal interface IProcessReader
 {
     ImmutableArray<int> ListProcesses();
-    ProcessCounters? ReadProcess(int pid);
+    ProcessReadResult ReadProcess(int pid);
 }
 
-// Null fields are unavailable, including when access is denied. Only a null
-// volume or process reading means the item is gone. An empty list starts no actors.
+// The compiler checks that each result switch handles both a reading and a gone item.
+internal union VolumeReadResult(VolumeCounters, Gone);
+internal union ProcessReadResult(ProcessCounters, Gone);
+
+internal sealed record Gone
+{
+    public static Gone Instance { get; } = new();
+}
+
+// Null fields are unavailable, including when access is denied. An empty list starts no actors.
 // Timestamp is monotonic elapsed time from a fixed origin chosen by the reader.
 internal readonly record struct CpuTime(ulong? Busy, ulong? Total);
 internal readonly record struct CoreTime(string Id, CpuTime Time);
@@ -63,7 +71,9 @@ internal sealed class UnavailableReaders : ICpuReader, IMemoryReader, INetworkRe
     MemoryReading IMemoryReader.Read() => new(null, null, null, null);
     NetworkCounters INetworkReader.Read() => new(default, []);
     public ImmutableArray<string> ListVolumes() => [];
-    public VolumeCounters ReadVolume(string id) => new(default, null, null, null, null, null, null, null);
+    public VolumeReadResult ReadVolume(string id) =>
+        new VolumeCounters(default, null, null, null, null, null, null, null);
     public ImmutableArray<int> ListProcesses() => [];
-    public ProcessCounters ReadProcess(int pid) => new(default, null, null, null, null, null, null, null, null);
+    public ProcessReadResult ReadProcess(int pid) =>
+        new ProcessCounters(default, null, null, null, null, null, null, null, null);
 }
