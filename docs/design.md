@@ -90,7 +90,7 @@ The computer: platform (OS and version, architecture, CPU model), uptime, CPU, m
 | Disks | space used, read and write rate, busy percent |
 | Each process | CPU, memory, disk I/O, name, PID |
 
-Per-process network use is left out: we found no documented way to read it without extra rights on any of the three. The limits below decide what shows "n/a".
+Per-process network use is left out: we found no documented way to read it without extra rights on any of the three. The limits below decide what shows "n/a". Each OS's platform reader also lists them in plain words (`PlatformInfo.Limits`), and the window shows that list once under the header. A limit is fixed for the OS, so it is stated once there rather than tagged on every reading.
 
 The actors stay behind the scenes. The window has no actor count, message rate or restart log. Supervision is shown in the code and proved in the tests.
 

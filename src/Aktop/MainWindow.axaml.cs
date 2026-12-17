@@ -14,6 +14,7 @@ internal sealed partial class MainWindow : Window, IDashboardView
     private readonly long _startedAt;
     private readonly PlatformInfo _platform;
     private readonly string _computer;
+    private readonly string _limits;
     private TimeSpan? _startupTime;
 
     public MainWindow(long startedAt, PlatformInfo platform)
@@ -22,8 +23,9 @@ internal sealed partial class MainWindow : Window, IDashboardView
         _platform = platform;
         _computer = $"{platform.OsName ?? RuntimeInformation.OSDescription} · kernel {platform.KernelVersion ?? "n/a"} · " +
                     $"{platform.Architecture} · {platform.CpuModel ?? "CPU model n/a"} · {platform.LogicalCores} logical cores";
+        _limits = string.Join(Environment.NewLine, platform.Limits.Select(limit => $"Limit: {limit}"));
         InitializeComponent();
-        DataContext = new WindowReading { Computer = _computer, Footer = "Starting…" };
+        DataContext = new WindowReading { Computer = _computer, Limits = _limits, Footer = "Starting…" };
     }
 
     public void Apply(DashboardFrame frame)
@@ -37,6 +39,7 @@ internal sealed partial class MainWindow : Window, IDashboardView
         DataContext = new WindowReading
         {
             Computer = _computer,
+            Limits = _limits,
             Uptime = $"Uptime {(uptime is { } up ? up.ToString(@"d\.hh\:mm\:ss") : "n/a")} · " +
                      $"{frame.Processes.Length} processes · {Count(frame.Processes.Sum(row => row.ThreadCount ?? 0))} threads",
             Cpu = $"CPU {Percent(frame.Cpu?.TotalPercent)} (user {Percent(frame.Cpu?.UserPercent)}, " +
@@ -67,7 +70,7 @@ internal sealed partial class MainWindow : Window, IDashboardView
     }
 
     public void ShowError(string message) =>
-        DataContext = new WindowReading { Computer = _computer, Footer = $"Monitoring failed. {message}" };
+        DataContext = new WindowReading { Computer = _computer, Limits = _limits, Footer = $"Monitoring failed. {message}" };
 
     private static string Percent(double? value) => value is { } number ? $"{number:N1}%" : "n/a";
     private static string Bytes(double? value) => value is { } number ? $"{number:N0} B" : "n/a";
@@ -78,6 +81,8 @@ internal sealed partial class MainWindow : Window, IDashboardView
 internal sealed record WindowReading
 {
     public required string Computer { get; init; }
+    public string Limits { get; init; } = "";
+    public bool HasLimits => Limits.Length > 0;
     public string Uptime { get; init; } = "Uptime n/a";
     public string Cpu { get; init; } = "CPU n/a";
     public string[] Cores { get; init; } = [];

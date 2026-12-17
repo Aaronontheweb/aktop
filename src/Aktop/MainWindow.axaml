@@ -6,6 +6,7 @@
         Title="aktop" Width="850" Height="740">
   <DockPanel Margin="12">
     <TextBlock DockPanel.Dock="Top" Text="{Binding Computer}" />
+    <TextBlock DockPanel.Dock="Top" Text="{Binding Limits}" IsVisible="{Binding HasLimits}" TextWrapping="Wrap" />
     <TextBlock DockPanel.Dock="Top" Text="{Binding Uptime}" />
     <TextBlock DockPanel.Dock="Bottom" Text="{Binding Footer}" />
     <ScrollViewer>
