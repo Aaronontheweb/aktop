@@ -7,6 +7,8 @@ using Avalonia.Markup.Xaml;
 using Aktop.Actors;
 using Aktop.Readers;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Avalonia.Threading;
 
 namespace Aktop;
 
@@ -51,6 +53,15 @@ internal sealed partial class App(long startedAt) : Application
                 await host.StartAsync();
                 if (closing.IsCompleted)
                     return;
+
+                // The host also stops on SIGTERM or Ctrl+C, which takes the actors with it. Close the window
+                // through its normal path then, so the app exits instead of leaving a window nobody updates.
+                host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(() =>
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!closing.IsCompleted)
+                            window.Close();
+                    }));
 
                 var system = host.Services.GetRequiredService<ActorSystem>();
                 var dashboard = host.Services.GetRequiredService<ActorRegistry>().Get<Dashboard>();

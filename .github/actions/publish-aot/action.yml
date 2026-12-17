@@ -47,5 +47,17 @@ runs:
           Write-Error "aktop exited during startup with code $($app.ExitCode)"
           exit 1
         }
-        Stop-Process -Name aktop -ErrorAction SilentlyContinue
-        Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
+        if ($IsWindows) {
+          Stop-Process -Id $app.Id
+        } else {
+          # SIGTERM (logout, kill, a service manager) must close the window and end the process.
+          $aktop = Get-Process -Name aktop | Select-Object -First 1
+          kill -TERM $aktop.Id
+          if (-not $aktop.WaitForExit(10000)) {
+            Stop-Process -Id $aktop.Id -Force
+            Write-Error "aktop was still running 10 s after SIGTERM"
+            exit 1
+          }
+          Write-Host "aktop exited after SIGTERM"
+          $app.WaitForExit(10000) | Out-Null
+        }
