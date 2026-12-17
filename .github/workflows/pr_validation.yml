@@ -53,6 +53,22 @@ jobs:
         shell: bash
         run: dotnet test -c Release --no-build
 
+      # The live tests read this runner's real OS as a standard user. Rerun them with
+      # their output shown, and put what they logged in the job summary, so each run
+      # records what this OS lets a non-admin user see (for example launchd's memory on macOS).
+      - name: "What a standard user can read on this OS"
+        shell: bash
+        run: |
+          dotnet test -c Release --no-build --filter "FullyQualifiedName~Live" \
+            --logger "console;verbosity=detailed" 2>&1 | tee live.log
+          test "${PIPESTATUS[0]}" -eq 0
+          {
+            echo "### What a standard user can read on ${{ runner.os }}"
+            echo '```'
+            awk '/^ *(Passed|Failed|Skipped) /{test=$2} /Standard Output Messages:/{show=1; next} show && /^ *$/{show=0} show && !/:INF:|\[INFO\]/{sub(/^ +/, ""); print test ": " $0}' live.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # Native AOT cannot cross-compile between operating systems, so each binary
   # is built on its own OS. Every PR proves the app still publishes with no
   # trim or AOT warnings and that the native binary starts.
