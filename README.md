@@ -16,7 +16,6 @@ We use `global.json` to pin the .NET SDK version for both CI/CD environments and
 We use local .NET tools to enhance our build and documentation process. The tools are configured in `.config/dotnet-tools.json` and include:
 
 - [Incrementalist](https://github.com/petabridge/Incrementalist) (v1.2.2) - Used for determining which projects need to be rebuilt based on Git changes
-- [DocFx](https://dotnet.github.io/docfx/) (v2.81.0) - Used for generating documentation
 
 To restore these tools in your local environment, run:
 ```powershell
