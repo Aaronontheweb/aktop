@@ -9,15 +9,6 @@ internal static class Program
     public static int Main(string[] args)
     {
         var startedAt = Stopwatch.GetTimestamp();
-        App? app = null;
-
-        try
-        {
-            return AppBuilder.Configure(() => app = new App(startedAt)).UsePlatformDetect().StartWithClassicDesktopLifetime(args);
-        }
-        finally
-        {
-            app?.StopHostAsync().GetAwaiter().GetResult();
-        }
+        return AppBuilder.Configure(() => new App(startedAt)).UsePlatformDetect().StartWithClassicDesktopLifetime(args);
     }
 }

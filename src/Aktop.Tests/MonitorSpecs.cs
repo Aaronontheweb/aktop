@@ -1,8 +1,8 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Akka.Actor;
 using Akka.Hosting;
 using Akka.TestKit;
-using Microsoft.Extensions.DependencyInjection;
 using Aktop.Actors;
 using Aktop.Readers;
 using Xunit;
@@ -23,10 +23,13 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
 
     private readonly FakeReaders _readers = new();
 
-    protected override void ConfigureAkka(AkkaConfigurationBuilder builder, IServiceProvider provider)
+    protected override void ConfigureAkka(AkkaConfigurationBuilder builder, IServiceProvider provider) =>
+        MonitorHost.Configure(builder, _readers.All, Fast);
+
+    protected override Task BeforeTestStart()
     {
-        var probe = new Lazy<IActorRef>(() => provider.GetRequiredService<IRequiredActor<TestProbe>>().ActorRef);
-        MonitorHost.Configure(builder, _readers.All, Fast, (frame, dashboard) => probe.Value.Tell(frame, dashboard));
+        ActorRegistry.Get<Dashboard>().Tell(WindowReady.Instance, TestActor);
+        return Task.CompletedTask;
     }
 
     [Fact]
@@ -264,8 +267,8 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
     public async Task The_next_frame_waits_for_its_ack_and_contains_the_latest_values()
     {
         var ui = CreateTestProbe();
-        Action<DashboardFrame, IActorRef> postFrame = (frame, sender) => ui.Ref.Tell(frame, sender);
-        var dashboard = Sys.ActorOf(Props.Create<Dashboard>(FrameInterval, postFrame));
+        var dashboard = Sys.ActorOf(Props.Create<Dashboard>(FrameInterval));
+        ui.Send(dashboard, WindowReady.Instance);
         ui.Send(dashboard, new MemoryReading(10, 100, null, null));
         var first = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
         Assert.Equal(10UL, first.Memory!.UsedBytes);
@@ -284,6 +287,77 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         await ui.ExpectNoMsgAsync(FrameInterval * 5);
     }
 
+    [Fact]
+    public async Task The_dashboard_waits_for_the_window_before_sending_its_first_frame()
+    {
+        var ui = CreateTestProbe();
+        var dashboard = Sys.ActorOf(Props.Create<Dashboard>(FrameInterval));
+        ui.Send(dashboard, new MemoryReading(10, 100, null, null));
+        await ui.ExpectNoMsgAsync(FrameInterval * 5);
+
+        ui.Send(dashboard, WindowReady.Instance);
+        var first = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
+        Assert.Equal(1, first.Sequence);
+        Assert.Equal(10UL, first.Memory!.UsedBytes);
+    }
+
+    [Fact]
+    public async Task The_window_applies_the_frame_on_its_context_thread_and_acknowledges_it()
+    {
+        var dashboard = CreateTestProbe();
+        var watcher = CreateTestProbe();
+        using var callbacks = new BlockingCollection<Action>();
+        var created = new TaskCompletionSource<(IActorRef Actor, int ThreadId)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ui = Task.Factory.StartNew(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new SingleThreadContext(callbacks));
+            var window = Sys.ActorOf(WindowActor.CreateProps(new ProbeView(dashboard.Ref), dashboard.Ref));
+            created.SetResult((window, Environment.CurrentManagedThreadId));
+
+            foreach (var callback in callbacks.GetConsumingEnumerable())
+                callback();
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        try
+        {
+            var (window, threadId) = await created.Task.WaitAsync(Wait);
+            try
+            {
+                await dashboard.ExpectMsgAsync<WindowReady>(Wait);
+                Assert.Equal(window, dashboard.LastSender);
+
+                var frame = new DashboardFrame(42, null, null, null, [], [], [], [], [], []);
+                dashboard.Send(window, frame);
+                Assert.Equal(new AppliedFrame(frame, threadId), await dashboard.ExpectMsgAsync<AppliedFrame>(Wait));
+                Assert.Equal(new FrameApplied(frame.Sequence), await dashboard.ExpectMsgAsync<FrameApplied>(Wait));
+                Assert.Equal(window, dashboard.LastSender);
+            }
+            finally
+            {
+                watcher.Watch(window);
+                Sys.Stop(window);
+                await watcher.ExpectTerminatedAsync(window, Wait);
+            }
+        }
+        finally
+        {
+            callbacks.CompleteAdding();
+            await ui.WaitAsync(Wait);
+        }
+    }
+
+    private sealed record AppliedFrame(DashboardFrame Frame, int ThreadId);
+
+    private sealed class ProbeView(IActorRef probe) : IDashboardView
+    {
+        public void Apply(DashboardFrame frame) => probe.Tell(new AppliedFrame(frame, Environment.CurrentManagedThreadId));
+    }
+
+    private sealed class SingleThreadContext(BlockingCollection<Action> callbacks) : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback callback, object? state) => callbacks.Add(() => callback(state));
+    }
+
     private async Task<DashboardFrame> NextFrame(Func<DashboardFrame, bool> matches)
     {
         var started = Stopwatch.GetTimestamp();
@@ -291,7 +365,7 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         while (remaining > TimeSpan.Zero)
         {
             var frame = await ExpectMsgAsync<DashboardFrame>(remaining);
-            LastSender.Tell(new FrameApplied(frame.Sequence));
+            LastSender.Tell(new FrameApplied(frame.Sequence), TestActor);
             if (matches(frame))
                 return frame;
             remaining = Wait - Stopwatch.GetElapsedTime(started);

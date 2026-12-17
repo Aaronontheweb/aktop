@@ -1,17 +1,15 @@
 using Akka.Actor;
+using Akka.Hosting;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
-using Avalonia.Threading;
 using Aktop.Actors;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Aktop;
 
 internal sealed partial class App(long startedAt) : Application
 {
-    private readonly TaskCompletionSource _windowClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private Task _hostTask = Task.CompletedTask;
-
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
     public override void OnFrameworkInitializationCompleted()
@@ -19,22 +17,43 @@ internal sealed partial class App(long startedAt) : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var window = new MainWindow(startedAt);
+            var closing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var hostTask = Task.CompletedTask;
             desktop.MainWindow = window;
-            window.Closed += (_, _) => _windowClosed.TrySetResult();
-            window.Opened += (_, _) => _hostTask = Task.Run(() => RunHostAsync(window));
+            window.Opened += (_, _) => hostTask = RunHostAsync(window, closing.Task);
+            window.Closing += async (_, args) =>
+            {
+                if (hostTask.IsCompleted)
+                    return;
+
+                // Keep the UI dispatcher running until the window actor has stopped.
+                args.Cancel = true;
+                if (closing.TrySetResult())
+                {
+                    await hostTask;
+                    window.Close();
+                }
+            };
         }
         base.OnFrameworkInitializationCompleted();
     }
 
-    private async Task RunHostAsync(MainWindow window)
+    private static async Task RunHostAsync(MainWindow window, Task closing)
     {
         try
         {
-            using var host = MonitorHost.Build(PostFrame);
+            using var host = MonitorHost.Build();
             try
             {
                 await host.StartAsync();
-                await _windowClosed.Task;
+                if (closing.IsCompleted)
+                    return;
+
+                var system = host.Services.GetRequiredService<ActorSystem>();
+                var dashboard = host.Services.GetRequiredService<ActorRegistry>().Get<Dashboard>();
+                // Actor creation captures the UI thread's synchronization context for the dispatcher.
+                system.ActorOf(WindowActor.CreateProps(window, dashboard), "window");
+                await closing;
             }
             finally
             {
@@ -44,29 +63,8 @@ internal sealed partial class App(long startedAt) : Application
         catch (Exception error)
         {
             Console.Error.WriteLine(error);
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (!_windowClosed.Task.IsCompleted)
-                    window.ShowError(error.Message);
-            });
+            if (!closing.IsCompleted)
+                window.ShowError(error.Message);
         }
-
-        void PostFrame(DashboardFrame frame, IActorRef dashboard)
-        {
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (_windowClosed.Task.IsCompleted)
-                    return;
-
-                window.Apply(frame);
-                dashboard.Tell(new FrameApplied(frame.Sequence));
-            });
-        }
-    }
-
-    public Task StopHostAsync()
-    {
-        _windowClosed.TrySetResult();
-        return _hostTask;
     }
 }

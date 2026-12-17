@@ -13,6 +13,10 @@ internal sealed record DashboardFrame(
     ImmutableArray<HistoryPoint> CpuHistory, ImmutableArray<HistoryPoint> MemoryHistory,
     ImmutableArray<HistoryPoint> ReceivedHistory, ImmutableArray<HistoryPoint> SentHistory);
 internal sealed record FrameApplied(long Sequence);
+internal sealed record WindowReady
+{
+    public static WindowReady Instance { get; } = new();
+}
 
 internal sealed class Dashboard : ReceiveActor, IWithTimers
 {
@@ -27,7 +31,6 @@ internal sealed class Dashboard : ReceiveActor, IWithTimers
     public static readonly TimeSpan HistoryLength = TimeSpan.FromSeconds(60);
 
     private readonly TimeSpan _interval;
-    private readonly Action<DashboardFrame, IActorRef> _postFrame;
     private readonly Dictionary<string, (IActorRef Actor, VolumeUsage Reading)> _volumes = new();
     private readonly Dictionary<int, (IActorRef Actor, ProcessUsage Reading)> _processes = new();
     private readonly Queue<HistoryPoint> _cpuHistory = new();
@@ -40,11 +43,11 @@ internal sealed class Dashboard : ReceiveActor, IWithTimers
     private bool _changed;
     private long _sequence;
     private long? _inFlight;
+    private IActorRef? _window;
 
-    public Dashboard(TimeSpan interval, Action<DashboardFrame, IActorRef> postFrame)
+    public Dashboard(TimeSpan interval)
     {
         _interval = interval;
-        _postFrame = postFrame;
 
         Receive<CpuUsage>(reading =>
         {
@@ -87,9 +90,15 @@ internal sealed class Dashboard : ReceiveActor, IWithTimers
             if (_processes.GetValueOrDefault(stopped.Pid).Actor == stopped.Actor)
                 _changed |= _processes.Remove(stopped.Pid);
         });
+        Receive<WindowReady>(_ =>
+        {
+            _window = Sender;
+            _changed |= _inFlight.HasValue;
+            _inFlight = null;
+        });
         Receive<FrameApplied>(ack =>
         {
-            if (ack.Sequence == _inFlight)
+            if (Sender == _window && ack.Sequence == _inFlight)
                 _inFlight = null;
         });
         Receive<Draw>(_ => DrawFrame());
@@ -106,7 +115,7 @@ internal sealed class Dashboard : ReceiveActor, IWithTimers
         Trim(_memoryHistory, now);
         Trim(_receivedHistory, now);
         Trim(_sentHistory, now);
-        if (!_changed || _inFlight.HasValue)
+        if (_window is null || !_changed || _inFlight.HasValue)
             return;
 
         var frame = new DashboardFrame(++_sequence, _cpu, _memory, _network,
@@ -116,7 +125,7 @@ internal sealed class Dashboard : ReceiveActor, IWithTimers
 
         _changed = false;
         _inFlight = frame.Sequence;
-        _postFrame(frame, Self);
+        _window.Tell(frame, Self);
     }
 
     private void Remember(Queue<HistoryPoint> history, double? value, long now)

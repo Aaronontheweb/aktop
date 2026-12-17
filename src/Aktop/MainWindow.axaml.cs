@@ -8,7 +8,7 @@ using Aktop.Actors;
 
 namespace Aktop;
 
-internal sealed partial class MainWindow : Window
+internal sealed partial class MainWindow : Window, IDashboardView
 {
     private readonly long _startedAt;
     private readonly string _computer = $"{RuntimeInformation.OSDescription} · {RuntimeInformation.OSArchitecture} · CPU model n/a";
@@ -53,7 +53,7 @@ internal sealed partial class MainWindow : Window
             MemoryHistory = new HistorySeries(frame.MemoryHistory, frame.Memory?.TotalBytes),
             ReceivedHistory = new HistorySeries(frame.ReceivedHistory),
             SentHistory = new HistorySeries(frame.SentHistory),
-            Footer = $"{build} · startup {_startupTime.Value.TotalMilliseconds:N0} ms · managed memory {Bytes(GC.GetTotalMemory(false))}"
+            Footer = $"{build} · startup {_startupTime.Value.TotalMilliseconds:N0} ms · memory {Bytes(Environment.WorkingSet)}"
         };
     }
 
