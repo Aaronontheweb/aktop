@@ -43,12 +43,20 @@ jobs:
         shell: pwsh
         run: |
           $name = "aktop-${{github.ref_name}}-${{matrix.rid}}" -replace '/', '-'
+          $payload = '${{steps.publish.outputs.directory}}'
           New-Item -ItemType Directory -Force dist | Out-Null
+          New-Item -ItemType Directory -Force "$payload/docs" | Out-Null
+          Copy-Item docs/full-access.md "$payload/docs/"
           if ($IsWindows) {
-            Compress-Archive -Path '${{steps.publish.outputs.directory}}/*' -DestinationPath "dist/$name.zip"
+            Copy-Item scripts/install.ps1, scripts/uninstall.ps1 "$payload/"
+            Compress-Archive -Path "$payload/*" -DestinationPath "dist/$name.zip"
           } else {
+            Copy-Item scripts/install.sh, scripts/uninstall.sh "$payload/"
+            chmod +x "$payload/install.sh" "$payload/uninstall.sh"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             # tar keeps the executable bit, which a zip made here would lose.
-            tar -czf "dist/$name.tar.gz" -C '${{steps.publish.outputs.directory}}' .
+            tar -czf "dist/$name.tar.gz" -C $payload .
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
       - name: "Upload archive"

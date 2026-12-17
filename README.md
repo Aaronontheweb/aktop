@@ -18,9 +18,13 @@ git clone https://github.com/Aaronontheweb/aktop.git && cd aktop && dotnet run -
 
 You need the .NET SDK version in [`global.json`](global.json). aktop needs no admin rights and no config.
 
+## See everything (optional)
+
+Run `aktop --check` to see which sources aktop can read and which process counters show `n/a`. See the [full-access guide](docs/full-access.md) for the installers, the permissions each OS needs, and how to remove them.
+
 ## Native AOT
 
-aktop publishes as a single native binary:
+aktop publishes as a native executable with its companion libraries in one folder:
 
 ```shell
 dotnet publish src/Aktop -c Release -r <rid> -p:PublishAot=true
@@ -68,13 +72,13 @@ The [design note](docs/design.md) covers the rest: intervals, the platform layer
 
 ## Status
 
-The actors, the window and the tests work on all three systems. The readers do not yet. Every OS runs placeholder readers that report "n/a", so the window shows no real numbers today.
+The actors, window, and native readers work on all three systems. Counters that the OS does not provide to the current account show `n/a`.
 
 | | Linux | Windows | macOS |
 |---|---|---|---|
 | Actors, window, tests | Works | Works | Works |
 | Native AOT build in CI | Works | Works | Works |
-| Real readers for CPU, memory, network, disks, processes | Placeholder ([#14](https://github.com/Aaronontheweb/aktop/issues/14)) | Placeholder ([#15](https://github.com/Aaronontheweb/aktop/issues/15)) | Placeholder ([#16](https://github.com/Aaronontheweb/aktop/issues/16)) |
+| Readers for CPU, memory, network, disks and processes | Works | Works | Works |
 
 The path to the first release is in the [roadmap, #22](https://github.com/Aaronontheweb/aktop/issues/22).
 

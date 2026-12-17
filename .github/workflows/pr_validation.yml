@@ -99,6 +99,113 @@ jobs:
         with:
           rid: ${{matrix.rid}}
 
+      - name: "Check Linux installation and capabilities"
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          trap 'sudo scripts/uninstall.sh' EXIT
+          out/linux-x64/aktop --check > standard.txt
+          sudo scripts/install.sh --publish-dir out/linux-x64
+          /usr/local/bin/aktop --check > installed.txt
+          sudo /usr/local/bin/aktop --check > root.txt
+          DOTNET_PROCESSOR_COUNT=1 /usr/local/bin/aktop --check > secure-env.txt
+          {
+            for report in standard installed root; do
+              echo "### Linux --check ($report)"
+              echo '```'
+              cat "$report.txt"
+              echo '```'
+            done
+            echo 'Linux secure-exec launch with `DOTNET_PROCESSOR_COUNT=1`'
+            grep '^Platform: ' secure-env.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -Fx 'Full access: yes (CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH)' installed.txt
+          grep -Fx 'Full access: yes (root)' root.txt
+          grep -Fx 'Secure execution: yes' installed.txt
+          grep -Fx 'Secure execution: yes' secure-env.txt
+          grep -Fx 'Native graphics libraries: read' installed.txt
+          test "$(stat -c '%u:%g:%a' /opt/aktop/aktop)" = "0:$(id -g):750"
+          test -f /usr/local/share/applications/aktop.desktop
+          # The installed copy, run as the runner user, must see more than the standard run.
+          diff <(grep '^Process owner comparison: ' standard.txt) <(grep '^Process owner comparison: ' root.txt)
+          before=$(sed -n 's/^Other-user disk I\/O n\/a: //p' standard.txt)
+          after=$(sed -n 's/^Other-user disk I\/O n\/a: //p' installed.txt)
+          test "$after" -lt "$before"
+          sudo scripts/uninstall.sh
+          trap - EXIT
+          test ! -e /opt/aktop
+          test ! -L /usr/local/bin/aktop
+          test ! -e /usr/local/bin/aktop
+          test ! -e /usr/local/share/applications/aktop.desktop
+
+      - name: "Check macOS installation and full access"
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          trap 'sudo scripts/uninstall.sh' EXIT
+          out/${{matrix.rid}}/aktop --check > standard.txt
+          sudo scripts/install.sh --publish-dir out/${{matrix.rid}}
+          /usr/local/bin/aktop-admin --check > installed.txt
+          {
+            for report in standard installed; do
+              echo "### macOS --check ($report)"
+              echo '```'
+              cat "$report.txt"
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -Fx 'Full access: yes (root)' installed.txt
+          diff <(grep '^Process owner comparison: ' standard.txt) <(grep '^Process owner comparison: ' installed.txt)
+          for field in memory 'CPU time'; do
+            before=$(sed -n "s/^Other-user $field n\/a: //p" standard.txt)
+            after=$(sed -n "s/^Other-user $field n\/a: //p" installed.txt)
+            test "$after" -lt "$before"
+          done
+          sudo scripts/uninstall.sh
+          trap - EXIT
+          test ! -e /usr/local/lib/aktop
+          test ! -L /usr/local/bin/aktop
+          test ! -e /usr/local/bin/aktop
+          test ! -e /usr/local/bin/aktop-admin
+
+      - name: "Check Windows installation and full access"
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          function Write-CheckReport($exe, $label) {
+            $report = Join-Path $env:RUNNER_TEMP "aktop-$label.txt"
+            $process = Start-Process $exe -ArgumentList '--check' -RedirectStandardOutput $report -Wait -PassThru
+            $lines = Get-Content -LiteralPath $report
+            @("### Windows --check ($label)", '```') + $lines + @('```') |
+              Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+            if ($process.ExitCode -ne 0 -or $lines -notcontains 'Full access: yes (administrator)') {
+              throw "Expected full access for $label aktop (exit $($process.ExitCode))."
+            }
+          }
+
+          $destination = Join-Path $env:LOCALAPPDATA 'Programs/aktop'
+          $installed = Join-Path $destination 'aktop.exe'
+          $menu = [Environment]::GetFolderPath('Programs')
+          $shortcut = Join-Path $menu 'aktop.lnk'
+          $adminShortcut = Join-Path $menu 'aktop (administrator).lnk'
+          Write-CheckReport 'out/win-x64/aktop.exe' 'published'
+          try {
+            scripts/install.ps1 -PublishDirectory 'out/win-x64'
+            foreach ($path in $installed, $shortcut, $adminShortcut) {
+              if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing $path" }
+            }
+            if (([IO.File]::ReadAllBytes($shortcut)[0x15] -band 0x20) -ne 0 -or
+                ([IO.File]::ReadAllBytes($adminShortcut)[0x15] -band 0x20) -eq 0) {
+              throw 'RunAsUser must be set only on the administrator shortcut.'
+            }
+            Write-CheckReport $installed 'installed'
+          } finally {
+            scripts/uninstall.ps1
+          }
+          foreach ($path in $destination, $shortcut, $adminShortcut) {
+            if (Test-Path -LiteralPath $path) { throw "Uninstall left $path" }
+          }
+
       - name: "Upload binary"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

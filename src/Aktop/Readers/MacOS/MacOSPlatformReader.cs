@@ -19,7 +19,7 @@ internal sealed class MacOSPlatformReader : IPlatformReader
         {
             Limits =
             [
-                "CPU, memory and disk I/O of other users' processes need admin rights, so they show n/a.",
+                "CPU, memory, threads and disk I/O of other users' processes show n/a without root.",
                 "macOS has no disk busy time.",
                 "Disk I/O is per physical disk, so APFS volumes on one disk show the same counters.",
                 "Network use per process needs extra rights, so aktop leaves it out."
