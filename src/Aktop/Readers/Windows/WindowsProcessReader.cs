@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
@@ -9,183 +10,122 @@ namespace Aktop.Readers.Windows;
 [SupportedOSPlatform("windows")]
 internal sealed partial class WindowsProcessReader : IProcessReader
 {
+    private const int SystemProcessInformationClass = 5;
+    private const int StatusInfoLengthMismatch = unchecked((int)0xC0000004);
+    private const int StatusAccessDenied = unchecked((int)0xC0000022);
+    private const int StatusPrivilegeNotHeld = unchecked((int)0xC0000061);
+    private const int StatusNotSupported = unchecked((int)0xC00000BB);
+    private const int BufferHeadroom = 64 * 1024;
     private const uint ProcessQueryLimitedInformation = 0x1000;
-    private const uint SnapshotProcesses = 0x00000002;
     private const uint TokenQuery = 0x0008;
     private const int TokenUserClass = 1;
-    private const uint StillActive = 259;
-    private const int MaxPath = 260;
 
     private const int InvalidHandle = 6;
-    private const int NoMoreFiles = 18;
     private const int PartialCopy = 299;
     private const int NoToken = 1008;
     private const int NoneMapped = 1332;
 
-    private ThreadSnapshot? _threads;
+    private static readonly TimeSpan SnapshotMaxAge = TimeSpan.FromMilliseconds(500);
 
-    public unsafe ImmutableArray<int> ListProcesses()
+    private readonly Lock _refreshLock = new();
+    private byte[] _buffer = new byte[BufferHeadroom];
+    private Snapshot? _snapshot;
+
+    public ImmutableArray<int> ListProcesses() => GetSnapshot().Processes.Keys.ToImmutableArray();
+
+    public ProcessReadResult ReadProcess(int pid)
     {
-        var pids = new int[256];
-        while (true)
+        var snapshot = GetSnapshot();
+        if (!snapshot.Processes.TryGetValue(pid, out var entry))
+            return Gone.Instance;
+
+        var info = entry.Info;
+        return new ProcessCounters(snapshot.Timestamp, new DateTimeOffset(DateTime.FromFileTimeUtc(info.CreateTime)),
+            info.Name, entry.Owner.Value, info.ThreadCount, info.CpuTime, info.WorkingSetSize,
+            info.ReadBytes, info.WrittenBytes);
+    }
+
+    private Snapshot GetSnapshot()
+    {
+        var snapshot = Volatile.Read(ref _snapshot);
+        if (IsFresh(snapshot))
+            return snapshot;
+
+        lock (_refreshLock)
         {
-            var capacity = (uint)(pids.Length * sizeof(int));
-            uint bytes;
-            fixed (int* buffer = pids)
+            snapshot = _snapshot;
+            if (IsFresh(snapshot))
+                return snapshot;
+
+            var processes = ReadSystemProcesses();
+            var timestamp = Stopwatch.GetElapsedTime(0);
+            var entries = ImmutableDictionary.CreateBuilder<int, ProcessEntry>();
+            foreach (var info in processes)
             {
-                if (EnumProcesses(buffer, capacity, out bytes) == 0)
-                {
-                    var error = Marshal.GetLastPInvokeError();
-                    if (WindowsError.IsUnavailable(error))
-                    {
-                        Volatile.Write(ref _threads, null);
-                        return [];
-                    }
-                    throw WindowsError.Failure(nameof(EnumProcesses), error);
-                }
+                // Reuse the owner lookup only while this process identity survives across snapshots.
+                var owner = snapshot is not null && snapshot.Processes.TryGetValue(info.Pid, out var previous) &&
+                    previous.Info.CreateTime == info.CreateTime
+                    ? previous.Owner
+                    : new Lazy<string?>(() => ReadOwner(info.Pid, info.CreateTime), LazyThreadSafetyMode.PublicationOnly);
+                entries.Add(info.Pid, new ProcessEntry(info, owner));
             }
 
-            if (bytes < capacity)
-            {
-                Volatile.Write(ref _threads, ReadThreadSnapshot());
-                var processes = ImmutableArray.CreateBuilder<int>();
-                foreach (var pid in pids.AsSpan(0, (int)(bytes / sizeof(int))))
-                {
-                    if (pid != 0)
-                        processes.Add(pid);
-                }
-                return processes.ToImmutable();
-            }
-
-            pids = new int[checked(pids.Length * 2)];
+            var refreshed = new Snapshot(timestamp, entries.ToImmutable());
+            Volatile.Write(ref _snapshot, refreshed);
+            return refreshed;
         }
     }
 
-    public unsafe ProcessReadResult ReadProcess(int pid)
+    private static bool IsFresh([NotNullWhen(true)] Snapshot? snapshot) =>
+        snapshot is not null && Stopwatch.GetElapsedTime(0) - snapshot.Timestamp < SnapshotMaxAge;
+
+    private unsafe ImmutableArray<WindowsProcessInfo> ReadSystemProcesses()
     {
-        var timestamp = Stopwatch.GetElapsedTime(0);
+        if (IntPtr.Size != 8)
+            throw new PlatformNotSupportedException("The Windows process reader requires a 64-bit process.");
+
+        while (true)
+        {
+            uint bytes;
+            fixed (byte* buffer = _buffer)
+            {
+                var status = NtQuerySystemInformation(SystemProcessInformationClass, buffer, (uint)_buffer.Length, out bytes);
+                if (status is StatusAccessDenied or StatusPrivilegeNotHeld or StatusNotSupported)
+                    return [];
+                if (status >= 0)
+                    return WindowsProcessSnapshot.Parse(_buffer.AsSpan(0, checked((int)bytes)), (ulong)buffer);
+                if (status != StatusInfoLengthMismatch)
+                    throw new InvalidOperationException($"NtQuerySystemInformation failed with NTSTATUS 0x{status:X8}.");
+            }
+
+            _buffer = new byte[checked((int)Math.Max(bytes, (uint)_buffer.Length) + BufferHeadroom)];
+        }
+    }
+
+    private static string? ReadOwner(int pid, long createTime)
+    {
         using var process = OpenProcess(ProcessQueryLimitedInformation, 0, pid);
         if (process.IsInvalid)
         {
-            var error = Marshal.GetLastPInvokeError();
-            if (error == WindowsError.InvalidParameter)
-                return Gone.Instance;
-            if (WindowsError.IsUnavailable(error))
-                return new ProcessCounters(timestamp, null, null, null, null, null, null, null, null);
-            throw WindowsError.Failure(nameof(OpenProcess), error);
+            CheckOwnerFailure(nameof(OpenProcess), Marshal.GetLastPInvokeError());
+            return null;
         }
 
-        if (HasExited(process))
-            return Gone.Instance;
-
-        DateTimeOffset? start = null;
-        TimeSpan? cpu = null;
-        if (GetProcessTimes(process, out var creation, out _, out var kernel, out var user) != 0)
+        // The PID may have been reused between the snapshot and OpenProcess.
+        if (GetProcessTimes(process, out var creation, out _, out _, out _) == 0)
         {
-            start = creation.ToUtcDateTime();
-            cpu = kernel.ToDuration() + user.ToDuration();
+            CheckOwnerFailure(nameof(GetProcessTimes), Marshal.GetLastPInvokeError());
+            return null;
         }
-        else
-            CheckProcessFieldFailure(process, nameof(GetProcessTimes), Marshal.GetLastPInvokeError());
 
-        ulong? workingSet = null;
-        var memory = new ProcessMemoryCounters { Size = (uint)sizeof(ProcessMemoryCounters) };
-        if (GetProcessMemoryInfo(process, ref memory, memory.Size) != 0)
-            workingSet = memory.WorkingSetSize;
-        else
-            CheckProcessFieldFailure(process, nameof(GetProcessMemoryInfo), Marshal.GetLastPInvokeError());
-
-        ulong? read = null, written = null;
-        if (GetProcessIoCounters(process, out var io) != 0)
-        {
-            read = io.ReadTransferCount;
-            written = io.WriteTransferCount;
-        }
-        else
-            CheckProcessFieldFailure(process, nameof(GetProcessIoCounters), Marshal.GetLastPInvokeError());
-
-        var name = ReadProcessName(process);
-        var owner = ReadOwner(process);
-        var snapshot = Volatile.Read(ref _threads);
-        // A PID reused after the snapshot may still have an entry for the previous process.
-        int? threadCount = start is { } started && snapshot is not null && started <= snapshot.StartedAt &&
-            snapshot.Counts.TryGetValue(pid, out var count) ? count : null;
-
-        return HasExited(process)
-            ? Gone.Instance
-            : new ProcessCounters(timestamp, start, name, owner, threadCount, cpu, workingSet, read, written);
+        return creation.Ticks == createTime ? ReadOwner(process) : null;
     }
 
-    private static bool HasExited(SafeProcessHandle process)
-    {
-        if (GetExitCodeProcess(process, out var exitCode) != 0)
-            return exitCode != StillActive;
-
-        var error = Marshal.GetLastPInvokeError();
-        if (WindowsError.IsUnavailable(error))
-            return false;
-        throw WindowsError.Failure(nameof(GetExitCodeProcess), error);
-    }
-
-    private static void CheckProcessFieldFailure(SafeProcessHandle process, string operation, int error)
+    private static void CheckOwnerFailure(string operation, int error)
     {
         if (!WindowsError.IsUnavailable(error) &&
-            error is not (WindowsError.InvalidParameter or InvalidHandle or PartialCopy or NoToken) &&
-            !HasExited(process))
+            error is not (WindowsError.InvalidParameter or InvalidHandle or PartialCopy or NoToken))
             throw WindowsError.Failure(operation, error);
-    }
-
-    private static unsafe ThreadSnapshot? ReadThreadSnapshot()
-    {
-        var beforeSnapshot = DateTimeOffset.UtcNow;
-        using var snapshot = CreateToolhelp32Snapshot(SnapshotProcesses, 0);
-        if (snapshot.IsInvalid)
-        {
-            var error = Marshal.GetLastPInvokeError();
-            if (WindowsError.IsUnavailable(error))
-                return null;
-            throw WindowsError.Failure(nameof(CreateToolhelp32Snapshot), error);
-        }
-
-        var counts = new Dictionary<int, int>();
-        var entry = new ProcessEntry { Size = (uint)sizeof(ProcessEntry) };
-        var operation = nameof(Process32First);
-        var found = Process32First(snapshot, ref entry);
-        while (found != 0)
-        {
-            counts[entry.ProcessId] = entry.ThreadCount;
-            operation = nameof(Process32Next);
-            found = Process32Next(snapshot, ref entry);
-        }
-
-        var end = Marshal.GetLastPInvokeError();
-        if (WindowsError.IsUnavailable(end))
-            return null;
-        if (end != NoMoreFiles)
-            throw WindowsError.Failure(operation, end);
-        return new ThreadSnapshot(beforeSnapshot, counts);
-    }
-
-    private static unsafe string? ReadProcessName(SafeProcessHandle process)
-    {
-        Span<char> path = stackalloc char[MaxPath];
-        while (true)
-        {
-            var length = (uint)path.Length;
-            fixed (char* buffer = path)
-            {
-                if (QueryFullProcessImageName(process, 0, buffer, ref length) != 0)
-                    return Path.GetFileName(path[..(int)length]).ToString();
-            }
-
-            var error = Marshal.GetLastPInvokeError();
-            if (error != WindowsError.InsufficientBuffer)
-            {
-                CheckProcessFieldFailure(process, nameof(QueryFullProcessImageName), error);
-                return null;
-            }
-            path = new char[checked(path.Length * 2)];
-        }
     }
 
     private static unsafe string? ReadOwner(SafeProcessHandle process)
@@ -195,7 +135,7 @@ internal sealed partial class WindowsProcessReader : IProcessReader
         {
             if (opened == 0)
             {
-                CheckProcessFieldFailure(process, nameof(OpenProcessToken), Marshal.GetLastPInvokeError());
+                CheckOwnerFailure(nameof(OpenProcessToken), Marshal.GetLastPInvokeError());
                 return null;
             }
 
@@ -204,7 +144,7 @@ internal sealed partial class WindowsProcessReader : IProcessReader
                 var error = Marshal.GetLastPInvokeError();
                 if (error != WindowsError.InsufficientBuffer)
                 {
-                    CheckProcessFieldFailure(process, nameof(GetTokenInformation), error);
+                    CheckOwnerFailure(nameof(GetTokenInformation), error);
                     return null;
                 }
             }
@@ -215,7 +155,7 @@ internal sealed partial class WindowsProcessReader : IProcessReader
                 if (GetTokenInformation(token, TokenUserClass, buffer, needed, out _) != 0)
                     return LookupOwner(((TokenUser*)buffer)->Sid);
 
-                CheckProcessFieldFailure(process, nameof(GetTokenInformation), Marshal.GetLastPInvokeError());
+                CheckOwnerFailure(nameof(GetTokenInformation), Marshal.GetLastPInvokeError());
                 return null;
             }
         }
@@ -251,51 +191,8 @@ internal sealed partial class WindowsProcessReader : IProcessReader
         }
     }
 
-    private sealed record ThreadSnapshot(DateTimeOffset StartedAt, Dictionary<int, int> Counts);
-
-    // PROCESSENTRY32W
-    [StructLayout(LayoutKind.Sequential)]
-    private unsafe struct ProcessEntry
-    {
-        public uint Size;
-        public uint Usage;
-        public int ProcessId;
-        public nuint DefaultHeapId;
-        public uint ModuleId;
-        public int ThreadCount;
-        public uint ParentProcessId;
-        public int BasePriority;
-        public uint Flags;
-        public fixed ushort Executable[MaxPath];
-    }
-
-    // PROCESS_MEMORY_COUNTERS
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessMemoryCounters
-    {
-        public uint Size;
-        public uint PageFaultCount;
-        public nuint PeakWorkingSetSize;
-        public nuint WorkingSetSize;
-        public nuint QuotaPeakPagedPoolUsage;
-        public nuint QuotaPagedPoolUsage;
-        public nuint QuotaPeakNonPagedPoolUsage;
-        public nuint QuotaNonPagedPoolUsage;
-        public nuint PagefileUsage;
-        public nuint PeakPagefileUsage;
-    }
-
-    // IO_COUNTERS
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IoCounters
-    {
-        public ulong ReadOperationCount;
-        public ulong WriteOperationCount;
-        public ulong OtherOperationCount;
-        public ulong ReadTransferCount;
-        public ulong WriteTransferCount;
-        public ulong OtherTransferCount;
-    }
+    private sealed record Snapshot(TimeSpan Timestamp, ImmutableDictionary<int, ProcessEntry> Processes);
+    private sealed record ProcessEntry(WindowsProcessInfo Info, Lazy<string?> Owner);
 
     // TOKEN_USER contains one SID_AND_ATTRIBUTES.
     [StructLayout(LayoutKind.Sequential)]
@@ -305,37 +202,16 @@ internal sealed partial class WindowsProcessReader : IProcessReader
         public uint Attributes;
     }
 
-    [LibraryImport("psapi.dll", SetLastError = true)]
-    private static unsafe partial int EnumProcesses(int* processIds, uint size, out uint bytesReturned);
+    [LibraryImport("ntdll.dll")]
+    private static unsafe partial int NtQuerySystemInformation(int informationClass, byte* buffer, uint size,
+        out uint bytesReturned);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     private static partial SafeProcessHandle OpenProcess(uint access, int inheritHandle, int pid);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
-    private static partial int GetExitCodeProcess(SafeProcessHandle process, out uint exitCode);
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
     private static partial int GetProcessTimes(SafeProcessHandle process, out WindowsFileTime creation,
         out WindowsFileTime exit, out WindowsFileTime kernel, out WindowsFileTime user);
-
-    [LibraryImport("psapi.dll", SetLastError = true)]
-    private static partial int GetProcessMemoryInfo(SafeProcessHandle process, ref ProcessMemoryCounters counters, uint size);
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    private static partial int GetProcessIoCounters(SafeProcessHandle process, out IoCounters counters);
-
-    [LibraryImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", SetLastError = true)]
-    private static unsafe partial int QueryFullProcessImageName(SafeProcessHandle process, uint flags,
-        char* name, ref uint size);
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    private static partial SafeFileHandle CreateToolhelp32Snapshot(uint flags, uint pid);
-
-    [LibraryImport("kernel32.dll", EntryPoint = "Process32FirstW", SetLastError = true)]
-    private static partial int Process32First(SafeFileHandle snapshot, ref ProcessEntry entry);
-
-    [LibraryImport("kernel32.dll", EntryPoint = "Process32NextW", SetLastError = true)]
-    private static partial int Process32Next(SafeFileHandle snapshot, ref ProcessEntry entry);
 
     [LibraryImport("advapi32.dll", SetLastError = true)]
     private static partial int OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
@@ -356,7 +232,5 @@ internal readonly struct WindowsFileTime(uint low, uint high)
     public readonly uint Low = low;
     public readonly uint High = high;
 
-    private long Ticks => ((long)High << 32) | Low;
-    public TimeSpan ToDuration() => TimeSpan.FromTicks(Ticks);
-    public DateTimeOffset ToUtcDateTime() => new(DateTime.FromFileTimeUtc(Ticks));
+    public long Ticks => ((long)High << 32) | Low;
 }

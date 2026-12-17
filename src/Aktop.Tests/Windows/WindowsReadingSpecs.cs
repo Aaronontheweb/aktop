@@ -13,14 +13,7 @@ public sealed class WindowsReadingSpecs
     [InlineData(uint.MaxValue, 0u, 4_294_967_295L)]
     public void File_time_combines_both_words_into_100_nanosecond_ticks(uint low, uint high, long ticks)
     {
-        Assert.Equal(TimeSpan.FromTicks(ticks), new WindowsFileTime(low, high).ToDuration());
-    }
-
-    [Fact]
-    public void File_time_uses_the_utc_epoch_for_process_start()
-    {
-        Assert.Equal(new DateTimeOffset(1601, 1, 1, 0, 0, 1, TimeSpan.Zero),
-            new WindowsFileTime(10_000_000, 0).ToUtcDateTime());
+        Assert.Equal(ticks, new WindowsFileTime(low, high).Ticks);
     }
 
     [Theory]

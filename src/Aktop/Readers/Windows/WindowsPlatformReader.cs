@@ -34,7 +34,7 @@ internal sealed partial class WindowsPlatformReader : IPlatformReader
             Limits =
             [
                 "Process I/O counts all file, device and network I/O, not only disk.",
-                "Some system processes show no details without admin rights.",
+                "Owner shows n/a for some system processes without admin rights.",
                 "Disk busy time and swap use aren't shown: Windows doesn't report them in a comparable form.",
                 "Network use per process needs extra rights, so aktop leaves it out."
             ]

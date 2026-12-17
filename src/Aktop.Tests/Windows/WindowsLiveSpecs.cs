@@ -29,16 +29,31 @@ public sealed class WindowsLiveSpecs
     }
 
     [WindowsFact]
-    public void System_process_is_present_even_when_access_is_denied()
+    public void System_process_is_in_the_snapshot()
     {
         var reader = ReaderSet.Select().Processes;
-        var isPresent = reader.ReadProcess(4) switch
+
+        Assert.Contains(4, reader.ListProcesses());
+    }
+
+    [WindowsFact]
+    public void System_account_process_has_counters_even_when_its_owner_is_unavailable()
+    {
+        var reader = ReaderSet.Select().Processes;
+        ProcessCounters? counters = reader.ReadProcess(4) switch
         {
-            ProcessCounters => true,
-            Gone => false
+            ProcessCounters reading => reading,
+            Gone => null
         };
 
-        Assert.True(isPresent);
+        Assert.NotNull(counters);
+        Assert.Equal("System", counters.Name);
+        Assert.Null(counters.Owner);
+        Assert.NotNull(counters.MemoryBytes);
+        Assert.NotNull(counters.CpuTime);
+        Assert.True(counters.ThreadCount > 0);
+        Assert.NotNull(counters.ReadBytes);
+        Assert.NotNull(counters.WrittenBytes);
     }
 
     [WindowsFact]
