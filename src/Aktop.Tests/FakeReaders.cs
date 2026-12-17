@@ -11,8 +11,8 @@ internal sealed class FakeReaders : ICpuReader, IMemoryReader, INetworkReader, I
     public volatile Func<NetworkCounters> Network = () => new(default, []);
     public volatile Func<ImmutableArray<string>> VolumeList = () => [];
     public volatile Func<ImmutableArray<int>> ProcessList = () => [];
-    public volatile Func<string, VolumeCounters?> Volume = _ => null;
-    public volatile Func<int, ProcessCounters?> Process = _ => null;
+    public volatile Func<string, VolumeReadResult> Volume = _ => Gone.Instance;
+    public volatile Func<int, ProcessReadResult> Process = _ => Gone.Instance;
 
     public ReaderSet All => new(this, this, this, this, this);
 
@@ -20,9 +20,9 @@ internal sealed class FakeReaders : ICpuReader, IMemoryReader, INetworkReader, I
     NetworkCounters INetworkReader.Read() => Network();
     MemoryReading IMemoryReader.Read() => new(null, null, null, null);
     public ImmutableArray<string> ListVolumes() => VolumeList();
-    public VolumeCounters? ReadVolume(string id) => Volume(id);
+    public VolumeReadResult ReadVolume(string id) => Volume(id);
     public ImmutableArray<int> ListProcesses() => ProcessList();
-    public ProcessCounters? ReadProcess(int pid) => Process(pid);
+    public ProcessReadResult ReadProcess(int pid) => Process(pid);
 
     public static ProcessCounters ProcessSample(double seconds, DateTimeOffset? startTime, string? name,
         double? cpuSeconds, ulong? readBytes = null) =>

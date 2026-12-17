@@ -14,7 +14,7 @@
     <PackageVersion Include="Avalonia.Desktop" Version="$(AvaloniaVersion)"/>
     <PackageVersion Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)"/>
     <PackageVersion Include="Akka.Hosting" Version="$(AkkaVersion)"/>
-    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.14"/>
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1"/>
     <PackageVersion Include="Akka.Hosting.TestKit.Xunit2" Version="$(AkkaVersion)"/>
   </ItemGroup>
   <!-- Test dependencies -->

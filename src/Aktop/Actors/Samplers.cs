@@ -4,17 +4,18 @@ using Aktop.Readers;
 
 namespace Aktop.Actors;
 
-internal sealed record CpuUsage(double? TotalPercent, ImmutableArray<CoreUsage> Cores);
+internal sealed record CpuUsage(double? TotalPercent, ImmutableArray<CoreUsage> Cores) : DashboardMessage;
 internal readonly record struct CoreUsage(string Id, double? Percent);
+internal sealed record MemorySample(MemoryReading Reading) : DashboardMessage;
 internal sealed record NetworkUsage(
-    double? ReceivedPerSecond, double? SentPerSecond, ImmutableArray<InterfaceUsage> Interfaces);
+    double? ReceivedPerSecond, double? SentPerSecond, ImmutableArray<InterfaceUsage> Interfaces) : DashboardMessage;
 internal readonly record struct InterfaceUsage(string Id, double? ReceivedPerSecond, double? SentPerSecond);
 internal sealed record VolumeUsage(
     string Id, string? Name, ulong? UsedBytes, ulong? TotalBytes,
-    double? ReadPerSecond, double? WrittenPerSecond, double? BusyPercent);
+    double? ReadPerSecond, double? WrittenPerSecond, double? BusyPercent) : DashboardMessage;
 internal sealed record ProcessUsage(
     int Pid, DateTimeOffset? StartTime, string? Name, string? Owner, int? ThreadCount, ulong? MemoryBytes,
-    double? CpuPercent, double? ReadPerSecond, double? WrittenPerSecond);
+    double? CpuPercent, double? ReadPerSecond, double? WrittenPerSecond) : DashboardMessage;
 
 internal sealed class CpuSampler(ICpuReader reader, IActorRef dashboard, TimeSpan interval) : PollingActor(interval)
 {
@@ -46,7 +47,7 @@ internal sealed class MemorySampler(IMemoryReader reader, IActorRef dashboard, T
 {
     protected override bool Read()
     {
-        dashboard.Tell(reader.Read());
+        dashboard.Tell(new MemorySample(reader.Read()));
         return true;
     }
 }
@@ -91,12 +92,14 @@ internal sealed class VolumeSampler(
     private string? _instanceId;
     private VolumeCounters? _previous;
 
-    protected override bool Read()
+    protected override bool Read() => reader.ReadVolume(id) switch
     {
-        var reading = reader.ReadVolume(id);
-        if (reading is null)
-            return false;
+        VolumeCounters reading => Report(reading),
+        Gone => false
+    };
 
+    private bool Report(VolumeCounters reading)
+    {
         // Same path, different volume: this one is gone. The scanner starts a new actor.
         if (_instanceId is { } known && reading.InstanceId is { } current && known != current)
             return false;
@@ -122,12 +125,14 @@ internal sealed class ProcessSampler(
     private DateTimeOffset? _startTime;
     private ProcessCounters? _previous;
 
-    protected override bool Read()
+    protected override bool Read() => reader.ReadProcess(pid) switch
     {
-        var reading = reader.ReadProcess(pid);
-        if (reading is null)
-            return false;
+        ProcessCounters reading => Report(reading),
+        Gone => false
+    };
 
+    private bool Report(ProcessCounters reading)
+    {
         // Same PID, different start time: the OS reused the PID. The scanner starts a new actor.
         if (_startTime is { } known && reading.StartTime is { } current && known != current)
             return false;

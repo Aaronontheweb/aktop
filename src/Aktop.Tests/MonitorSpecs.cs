@@ -79,7 +79,7 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         _readers.Process = _ =>
         {
             _readers.ProcessList = () => [];
-            return null;
+            return Gone.Instance;
         };
         await watcher.ExpectTerminatedAsync(process, Wait);
         await NextFrame(frame => frame.Processes.IsEmpty);
@@ -269,12 +269,12 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         var ui = CreateTestProbe();
         var dashboard = Sys.ActorOf(Props.Create<Dashboard>(FrameInterval));
         ui.Send(dashboard, WindowReady.Instance);
-        ui.Send(dashboard, new MemoryReading(10, 100, null, null));
+        ui.Send(dashboard, new MemorySample(new MemoryReading(10, 100, null, null)));
         var first = await ui.ExpectMsgAsync<DashboardFrame>(Wait);
         Assert.Equal(10UL, first.Memory!.UsedBytes);
 
-        ui.Send(dashboard, new MemoryReading(20, 100, null, null));
-        ui.Send(dashboard, new MemoryReading(30, 100, null, null));
+        ui.Send(dashboard, new MemorySample(new MemoryReading(20, 100, null, null)));
+        ui.Send(dashboard, new MemorySample(new MemoryReading(30, 100, null, null)));
         ui.Send(dashboard, new FrameApplied(first.Sequence - 1));
         await ui.ExpectNoMsgAsync(FrameInterval * 5);
 
@@ -292,7 +292,7 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
     {
         var ui = CreateTestProbe();
         var dashboard = Sys.ActorOf(Props.Create<Dashboard>(FrameInterval));
-        ui.Send(dashboard, new MemoryReading(10, 100, null, null));
+        ui.Send(dashboard, new MemorySample(new MemoryReading(10, 100, null, null)));
         await ui.ExpectNoMsgAsync(FrameInterval * 5);
 
         ui.Send(dashboard, WindowReady.Instance);
