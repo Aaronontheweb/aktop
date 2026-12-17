@@ -1,6 +1,13 @@
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 
 namespace Aktop.Readers;
+
+// Read once at startup. A plain record will do: it never changes while the app runs.
+internal interface IPlatformReader
+{
+    PlatformInfo Read();
+}
 
 internal interface ICpuReader
 {
@@ -40,11 +47,16 @@ internal sealed record Gone
 
 // Null fields are unavailable, including when access is denied. An empty list starts no actors.
 // Timestamp is monotonic elapsed time from a fixed origin chosen by the reader.
-internal readonly record struct CpuTime(ulong? Busy, ulong? Total);
+// Busy and Total drive the percentages. User and System split Busy, where the OS says how.
+internal readonly record struct CpuTime(ulong? Busy, ulong? Total, ulong? User = null, ulong? System = null);
 internal readonly record struct CoreTime(string Id, CpuTime Time);
 internal sealed record CpuCounters(CpuTime Total, ImmutableArray<CoreTime> Cores);
-internal sealed record MemoryReading(ulong? UsedBytes, ulong? TotalBytes, ulong? SwapUsedBytes, ulong? SwapTotalBytes);
-internal readonly record struct InterfaceCounters(string Id, ulong? ReceivedBytes, ulong? SentBytes);
+internal sealed record MemoryReading(
+    ulong? UsedBytes, ulong? TotalBytes, ulong? SwapUsedBytes, ulong? SwapTotalBytes,
+    ulong? AvailableBytes = null, ulong? CachedBytes = null);
+// Errors and Drops are running totals since boot, shown as counts, not rates. Loopback stays out of totals.
+internal readonly record struct InterfaceCounters(
+    string Id, ulong? ReceivedBytes, ulong? SentBytes, ulong? Errors = null, ulong? Drops = null, bool IsLoopback = false);
 internal sealed record NetworkCounters(TimeSpan Timestamp, ImmutableArray<InterfaceCounters> Interfaces);
 
 internal sealed record VolumeCounters(
@@ -55,18 +67,41 @@ internal sealed record ProcessCounters(
     TimeSpan Timestamp, DateTimeOffset? StartTime, string? Name, string? Owner, int? ThreadCount,
     TimeSpan? CpuTime, ulong? MemoryBytes, ulong? ReadBytes, ulong? WrittenBytes);
 
+internal sealed record PlatformInfo(
+    string? OsName, string? KernelVersion, string Architecture, string? CpuModel, int LogicalCores,
+    DateTimeOffset? BootTime);
+
 internal sealed record ReaderSet(
-    ICpuReader Cpu, IMemoryReader Memory, INetworkReader Network, IVolumeReader Volumes, IProcessReader Processes)
+    IPlatformReader Platform, ICpuReader Cpu, IMemoryReader Memory, INetworkReader Network,
+    IVolumeReader Volumes, IProcessReader Processes)
 {
+    // Each OS gets its readers here, once, at startup. Each slot is replaced by that OS's PR.
     public static ReaderSet Select()
     {
+        if (OperatingSystem.IsLinux())
+            return Unavailable(); // Linux readers: #14
+
+        if (OperatingSystem.IsWindows())
+            return Unavailable(); // Windows readers: #15
+
+        if (OperatingSystem.IsMacOS())
+            return Unavailable(); // macOS readers: #16
+
+        return Unavailable();
+    }
+
+    public static ReaderSet Unavailable()
+    {
         var unavailable = new UnavailableReaders();
-        return new ReaderSet(unavailable, unavailable, unavailable, unavailable, unavailable);
+        return new ReaderSet(unavailable, unavailable, unavailable, unavailable, unavailable, unavailable);
     }
 }
 
-internal sealed class UnavailableReaders : ICpuReader, IMemoryReader, INetworkReader, IVolumeReader, IProcessReader
+internal sealed class UnavailableReaders
+    : IPlatformReader, ICpuReader, IMemoryReader, INetworkReader, IVolumeReader, IProcessReader
 {
+    PlatformInfo IPlatformReader.Read() => new(
+        null, null, RuntimeInformation.OSArchitecture.ToString(), null, Environment.ProcessorCount, null);
     CpuCounters ICpuReader.Read() => new(default, []);
     MemoryReading IMemoryReader.Read() => new(null, null, null, null);
     NetworkCounters INetworkReader.Read() => new(default, []);

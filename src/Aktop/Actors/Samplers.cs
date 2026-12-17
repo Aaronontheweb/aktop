@@ -4,12 +4,15 @@ using Aktop.Readers;
 
 namespace Aktop.Actors;
 
-internal sealed record CpuUsage(double? TotalPercent, ImmutableArray<CoreUsage> Cores) : DashboardMessage;
+internal sealed record CpuUsage(
+    double? TotalPercent, double? UserPercent, double? SystemPercent, ImmutableArray<CoreUsage> Cores) : DashboardMessage;
 internal readonly record struct CoreUsage(string Id, double? Percent);
 internal sealed record MemorySample(MemoryReading Reading) : DashboardMessage;
 internal sealed record NetworkUsage(
     double? ReceivedPerSecond, double? SentPerSecond, ImmutableArray<InterfaceUsage> Interfaces) : DashboardMessage;
-internal readonly record struct InterfaceUsage(string Id, double? ReceivedPerSecond, double? SentPerSecond);
+internal readonly record struct InterfaceUsage(
+    string Id, double? ReceivedPerSecond, double? SentPerSecond, ulong? Errors = null, ulong? Drops = null,
+    bool IsLoopback = false);
 internal sealed record VolumeUsage(
     string Id, string? Name, ulong? UsedBytes, ulong? TotalBytes,
     double? ReadPerSecond, double? WrittenPerSecond, double? BusyPercent) : DashboardMessage;
@@ -29,17 +32,26 @@ internal sealed class CpuSampler(ICpuReader reader, IActorRef dashboard, TimeSpa
         foreach (var core in reading.Cores)
             cores.Add(new CoreUsage(core.Id, Percent(core.Time, _previousCores.GetValueOrDefault(core.Id))));
 
-        dashboard.Tell(new CpuUsage(Percent(reading.Total, _previousTotal), cores.MoveToImmutable()));
+        var (now, before) = (reading.Total, _previousTotal);
+        dashboard.Tell(new CpuUsage(
+            Percent(now, before),
+            Share(now.User, before.User, now, before),
+            Share(now.System, before.System, now, before),
+            cores.MoveToImmutable()));
         _previousTotal = reading.Total;
         _previousCores = reading.Cores.ToDictionary(core => core.Id, core => core.Time);
         return true;
     }
 
-    private static double? Percent(CpuTime current, CpuTime previous)
+    private static double? Percent(CpuTime current, CpuTime previous) =>
+        Share(current.Busy, previous.Busy, current, previous);
+
+    // The part's share of all CPU time that passed between two readings.
+    private static double? Share(ulong? part, ulong? previousPart, CpuTime current, CpuTime previous)
     {
-        var busy = Rates.Delta(current.Busy, previous.Busy);
+        var used = Rates.Delta(part, previousPart);
         var total = Rates.Delta(current.Total, previous.Total);
-        return total > 0 && busy <= total ? 100 * busy / total : null;
+        return total > 0 && used <= total ? 100 * used / total : null;
     }
 }
 
@@ -70,9 +82,13 @@ internal sealed class NetworkSampler(INetworkReader reader, IActorRef dashboard,
             var previous = _previousInterfaces.GetValueOrDefault(current.Id);
             var row = new InterfaceUsage(current.Id,
                 Rates.PerSecond(current.ReceivedBytes, previous.ReceivedBytes, elapsed),
-                Rates.PerSecond(current.SentBytes, previous.SentBytes, elapsed));
+                Rates.PerSecond(current.SentBytes, previous.SentBytes, elapsed),
+                current.Errors, current.Drops, current.IsLoopback);
 
             interfaces.Add(row);
+            if (row.IsLoopback)
+                continue;
+
             received += row.ReceivedPerSecond;
             sent += row.SentPerSecond;
         }

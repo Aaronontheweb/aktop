@@ -5,18 +5,23 @@ using System.Runtime.InteropServices;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Aktop.Actors;
+using Aktop.Readers;
 
 namespace Aktop;
 
 internal sealed partial class MainWindow : Window, IDashboardView
 {
     private readonly long _startedAt;
-    private readonly string _computer = $"{RuntimeInformation.OSDescription} · {RuntimeInformation.OSArchitecture} · CPU model n/a";
+    private readonly PlatformInfo _platform;
+    private readonly string _computer;
     private TimeSpan? _startupTime;
 
-    public MainWindow(long startedAt)
+    public MainWindow(long startedAt, PlatformInfo platform)
     {
         _startedAt = startedAt;
+        _platform = platform;
+        _computer = $"{platform.OsName ?? RuntimeInformation.OSDescription} · kernel {platform.KernelVersion ?? "n/a"} · " +
+                    $"{platform.Architecture} · {platform.CpuModel ?? "CPU model n/a"} · {platform.LogicalCores} logical cores";
         InitializeComponent();
         DataContext = new WindowReading { Computer = _computer, Footer = "Starting…" };
     }
@@ -25,21 +30,25 @@ internal sealed partial class MainWindow : Window, IDashboardView
     {
         Dispatcher.UIThread.VerifyAccess();
         _startupTime ??= Stopwatch.GetElapsedTime(_startedAt);
-        var uptime = TimeSpan.FromMilliseconds(Environment.TickCount64);
+        var uptime = _platform.BootTime is { } boot ? DateTimeOffset.Now - boot : (TimeSpan?)null;
         var build = RuntimeFeature.IsDynamicCodeSupported ? "JIT" : "AOT";
         var processIo = OperatingSystem.IsWindows() ? "I/O" : "disk I/O";
 
         DataContext = new WindowReading
         {
             Computer = _computer,
-            Uptime = $"Uptime {uptime:g}",
-            Cpu = $"CPU {Percent(frame.Cpu?.TotalPercent)} · last 60 seconds",
+            Uptime = $"Uptime {(uptime is { } up ? up.ToString(@"d\.hh\:mm\:ss") : "n/a")} · " +
+                     $"{frame.Processes.Length} processes · {Count(frame.Processes.Sum(row => row.ThreadCount ?? 0))} threads",
+            Cpu = $"CPU {Percent(frame.Cpu?.TotalPercent)} (user {Percent(frame.Cpu?.UserPercent)}, " +
+                  $"system {Percent(frame.Cpu?.SystemPercent)}) · last 60 seconds",
             Cores = frame.Cpu?.Cores.Select(row => $"Core {row.Id}   {Percent(row.Percent)}").ToArray() ?? [],
             Memory = $"Memory {Bytes(frame.Memory?.UsedBytes)} of {Bytes(frame.Memory?.TotalBytes)} · " +
+                     $"available {Bytes(frame.Memory?.AvailableBytes)} · cached {Bytes(frame.Memory?.CachedBytes)} · " +
                      $"swap {Bytes(frame.Memory?.SwapUsedBytes)} of {Bytes(frame.Memory?.SwapTotalBytes)} · last 60 seconds",
             Network = $"Network   ↓ {Rate(frame.Network?.ReceivedPerSecond)}   ↑ {Rate(frame.Network?.SentPerSecond)}",
             Interfaces = frame.Network?.Interfaces.Select(row =>
-                $"{row.Id}   ↓ {Rate(row.ReceivedPerSecond)}   ↑ {Rate(row.SentPerSecond)}").ToArray() ?? [],
+                $"{row.Id}{(row.IsLoopback ? " (loopback)" : "")}   ↓ {Rate(row.ReceivedPerSecond)}   ↑ {Rate(row.SentPerSecond)}   " +
+                $"errors {Count(row.Errors)}   drops {Count(row.Drops)}").ToArray() ?? [],
             VolumesHeading = frame.Volumes.IsEmpty ? "Volumes n/a" : "Volumes",
             Volumes = frame.Volumes.Select(row =>
                 $"{row.Name ?? row.Id}   {Bytes(row.UsedBytes)} of {Bytes(row.TotalBytes)}   " +
@@ -62,6 +71,7 @@ internal sealed partial class MainWindow : Window, IDashboardView
 
     private static string Percent(double? value) => value is { } number ? $"{number:N1}%" : "n/a";
     private static string Bytes(double? value) => value is { } number ? $"{number:N0} B" : "n/a";
+    private static string Count(double? value) => value is { } number ? $"{number:N0}" : "n/a";
     private static string Rate(double? value) => value is { } number ? $"{number:N0} B/s" : "n/a";
 }
 

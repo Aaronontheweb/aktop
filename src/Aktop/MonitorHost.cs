@@ -9,10 +9,10 @@ namespace Aktop;
 
 internal static class MonitorHost
 {
-    public static IHost Build()
+    public static IHost Build(ReaderSet readers)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        builder.Services.AddAkka("monitor", akka => Configure(akka, ReaderSet.Select(), new PollingOptions()));
+        builder.Services.AddAkka("monitor", akka => Configure(akka, readers, new PollingOptions()));
         return builder.Build();
     }
 

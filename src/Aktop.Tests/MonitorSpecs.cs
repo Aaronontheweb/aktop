@@ -264,6 +264,38 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
     }
 
     [Fact]
+    public async Task Cpu_splits_busy_time_into_user_and_system_and_leaves_loopback_out_of_network_totals()
+    {
+        var readers = new FakeReaders();
+        var cpu = CreateTestProbe();
+        var network = CreateTestProbe();
+        var cpuReads = 0;
+        var networkReads = 0;
+        readers.Cpu = () => Interlocked.Increment(ref cpuReads) == 1
+            ? new CpuCounters(new CpuTime(100, 400, 60, 40), [])
+            : new CpuCounters(new CpuTime(200, 600, 130, 70), []);
+        readers.Network = () => Interlocked.Increment(ref networkReads) == 1
+            ? new NetworkCounters(TimeSpan.FromSeconds(1), [new("lo", 0, 0, IsLoopback: true), new("eth", 0, 0, 3, 1)])
+            : new NetworkCounters(TimeSpan.FromSeconds(2), [new("lo", 500, 500, IsLoopback: true), new("eth", 100, 20, 4, 1)]);
+
+        Sys.ActorOf(Props.Create<CpuSampler>(readers, cpu.Ref, Poll));
+        Sys.ActorOf(Props.Create<NetworkSampler>(readers, network.Ref, Poll));
+
+        await cpu.ExpectMsgAsync<CpuUsage>(Wait);
+        var split = await cpu.ExpectMsgAsync<CpuUsage>(Wait);
+        Assert.Equal(50, split.TotalPercent);
+        Assert.Equal(35, split.UserPercent);
+        Assert.Equal(15, split.SystemPercent);
+
+        await network.ExpectMsgAsync<NetworkUsage>(Wait);
+        var totals = await network.ExpectMsgAsync<NetworkUsage>(Wait);
+        Assert.Equal(100, totals.ReceivedPerSecond);
+        Assert.Equal(20, totals.SentPerSecond);
+        var eth = totals.Interfaces.Single(row => row.Id == "eth");
+        Assert.Equal((4UL, 1UL), (eth.Errors!.Value, eth.Drops!.Value));
+    }
+
+    [Fact]
     public async Task The_next_frame_waits_for_its_ack_and_contains_the_latest_values()
     {
         var ui = CreateTestProbe();
