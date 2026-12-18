@@ -532,7 +532,7 @@ public sealed partial class DashboardWindowSpecs
             if (width < 900)
             {
                 Dispatcher.UIThread.RunJobs();
-                Assert.IsType<ScrollViewer>(window.Content).ScrollToEnd();
+                Find<ScrollViewer>(window, "DashboardScroll").ScrollToEnd();
             }
             using var image = window.CaptureRenderedFrame();
             Assert.NotNull(image);
