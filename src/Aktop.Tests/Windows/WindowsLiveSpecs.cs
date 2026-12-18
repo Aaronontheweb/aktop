@@ -75,7 +75,7 @@ public sealed class WindowsLiveSpecs(ITestOutputHelper output)
     public void System_account_process_has_counters_even_when_its_owner_is_unavailable()
     {
         var reader = ReaderSet.Select().Processes;
-        ProcessCounters? counters = reader.ReadProcess(4) switch
+        ProcessCounters? counters = reader.ReadProcess(4, includeIdentity: true) switch
         {
             ProcessCounters reading => reading,
             Gone => null

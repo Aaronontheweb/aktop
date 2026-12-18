@@ -118,31 +118,41 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
     }
 
     [Theory]
-    [InlineData("/bin/worker --queue jobs")]
-    [InlineData(null)]
-    public async Task A_process_actor_reads_the_command_line_once_even_if_it_is_unavailable(string? commandLine)
+    [InlineData("alice", "/bin/worker --queue jobs", "bob", "/bin/helper")]
+    [InlineData(null, null, "bob", "/bin/helper")]
+    [InlineData("alice", "/bin/worker --queue jobs", null, null)]
+    public async Task A_process_actor_keeps_its_identity_until_the_name_changes(
+        string? owner, string? commandLine, string? newOwner, string? newCommandLine)
     {
         var reads = 0;
-        var commandReads = 0;
+        var identityReads = new ConcurrentQueue<int>();
         var readers = new FakeReaders
         {
-            Process = _ => FakeReaders.ProcessSample(Interlocked.Increment(ref reads), FakeReaders.Start, "worker", 0),
+            Process = _ =>
+            {
+                reads++;
+                return reads <= 3
+                    ? FakeReaders.ProcessSample(reads, FakeReaders.Start, "worker", 0) with { Owner = owner }
+                    : FakeReaders.ProcessSample(reads, FakeReaders.Start, "helper", 0) with { Owner = newOwner };
+            },
             CommandLine = _ =>
             {
-                Interlocked.Increment(ref commandReads);
-                return commandLine;
+                identityReads.Enqueue(reads);
+                return reads <= 3 ? commandLine : newCommandLine;
             }
         };
         var readings = CreateTestProbe();
         Sys.ActorOf(Props.Create<ProcessSampler>(readers, 42, readings.Ref, Poll, SetRefreshInterval.Default));
 
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < 6; i++)
         {
             var row = await readings.ExpectMsgAsync<ProcessUsage>(Wait, cancellationToken: Cancel);
-            Assert.Equal(commandLine, row.CommandLine);
+            Assert.Equal(i < 3 ? ("worker", owner, commandLine) : ("helper", newOwner, newCommandLine),
+                (row.Name, row.Owner, row.CommandLine));
         }
 
-        Assert.Equal(1, Volatile.Read(ref commandReads));
+        // Read 4 sees the new name, then read 5 refreshes the identity before reporting it.
+        Assert.Equal([1, 5], identityReads.ToArray());
     }
 
     [Fact]

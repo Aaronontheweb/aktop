@@ -12,6 +12,22 @@ public sealed class LiveReaderSpecs(ITestOutputHelper output)
         LiveProcessCommandLine.Check(output, systemPid: 1);
 
     [LinuxFact]
+    public void Current_process_owner_is_read_only_when_requested()
+    {
+        var reader = ReaderSet.Select().Processes;
+        var pid = Environment.ProcessId;
+
+        Assert.Null(ReadOwner(includeIdentity: false));
+        Assert.Equal(Environment.UserName, ReadOwner(includeIdentity: true));
+
+        string? ReadOwner(bool includeIdentity) => reader.ReadProcess(pid, includeIdentity) switch
+        {
+            ProcessCounters reading => reading.Owner,
+            Gone => throw new InvalidOperationException("The current process was reported gone.")
+        };
+    }
+
+    [LinuxFact]
     public void Current_process_parent_matches_proc_status()
     {
         var pid = Environment.ProcessId;
@@ -59,7 +75,6 @@ public sealed class LiveReaderSpecs(ITestOutputHelper output)
         };
 
         Assert.False(string.IsNullOrEmpty(reading.Name));
-        Assert.False(string.IsNullOrEmpty(reading.Owner));
         Assert.True(reading.StartTime <= DateTimeOffset.UtcNow);
         Assert.True(reading.StartTime >= readers.Platform.Read().BootTime);
         Assert.True(reading.ThreadCount > 0);

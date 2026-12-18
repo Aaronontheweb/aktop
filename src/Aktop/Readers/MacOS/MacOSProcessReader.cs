@@ -55,7 +55,7 @@ internal sealed unsafe partial class MacOSProcessReader : IProcessReader
             : throw MacOSNative.Failure(nameof(ListAllPids), error);
     }
 
-    public ProcessReadResult ReadProcess(int pid, bool includeCommandLine = false)
+    public ProcessReadResult ReadProcess(int pid, bool includeIdentity = false)
     {
         if (pid <= 0)
             return Gone.Instance;
@@ -90,14 +90,14 @@ internal sealed unsafe partial class MacOSProcessReader : IProcessReader
         }
 
         var timestamp = Stopwatch.GetElapsedTime(0);
-        var commandLine = includeCommandLine && identity.HasValue ? ReadCommandLine(pid) : null;
+        var commandLine = includeIdentity && identity.HasValue ? ReadCommandLine(pid) : null;
         // A PID can be reused between sysctl and the libproc calls.
         var latestSize = ReadIdentity(pid, buffer);
         if (latestSize == 0 || (identity is { } before && latestSize is > 0 &&
             MacOSProcessIdentity.ReadStartTime(buffer[..latestSize.Value]) != before.StartTime))
             return Gone.Instance;
 
-        var owner = identity is { } process ? ReadOwner(process.Uid) : null;
+        var owner = includeIdentity && identity is { } process ? ReadOwner(process.Uid) : null;
         var cpuTime = taskInfo is { } times ? _clock.Value.Convert(times.UserTime, times.SystemTime) : (TimeSpan?)null;
         return new ProcessCounters(timestamp, identity?.StartTime, identity?.Name, owner,
             taskInfo?.ThreadCount, cpuTime, taskInfo?.ResidentBytes, io?.ReadBytes, io?.WrittenBytes, latestSize.HasValue ? commandLine : null,

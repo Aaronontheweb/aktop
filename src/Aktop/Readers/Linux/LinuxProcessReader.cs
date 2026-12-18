@@ -34,24 +34,24 @@ internal sealed partial class LinuxProcessReader : IProcessReader
         }
     }
 
-    public ProcessReadResult ReadProcess(int pid, bool includeCommandLine = false)
+    public ProcessReadResult ReadProcess(int pid, bool includeIdentity = false)
     {
         var path = "/proc/" + pid.ToString(CultureInfo.InvariantCulture);
         var (stat, missing) = LinuxFiles.ReadProcessFile(path + "/stat");
         if (missing)
             return Gone.Instance;
 
-        var (status, _) = LinuxFiles.ReadProcessFile(path + "/status");
+        var (status, _) = includeIdentity ? LinuxFiles.ReadProcessFile(path + "/status") : default;
         var (io, _) = LinuxFiles.ReadProcessFile(path + "/io");
-        if ((status is null || io is null) && !Directory.Exists(path))
+        if ((io is null || (includeIdentity && status is null)) && !Directory.Exists(path))
             return Gone.Instance;
 
         var counters = stat is null ? default : ProcPidStat.Parse(stat, _clockTicksPerSecond, Environment.SystemPageSize);
-        var uid = ProcPidStatus.ParseRealUid(status ?? "");
+        var uid = status is null ? null : ProcPidStatus.ParseRealUid(status);
         var owner = uid is { } id ? _users.GetValueOrDefault(id) ?? id.ToString(CultureInfo.InvariantCulture) : null;
         var (read, written) = ProcPidIo.Parse(io ?? "");
         string? commandLine = null;
-        if (includeCommandLine && counters.SinceBoot.HasValue)
+        if (includeIdentity && counters.SinceBoot.HasValue)
         {
             var (cmdline, _) = LinuxFiles.ReadProcessFile(path + "/cmdline");
             var (latest, _) = LinuxFiles.ReadProcessFile(path + "/stat");

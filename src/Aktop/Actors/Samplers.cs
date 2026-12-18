@@ -143,36 +143,38 @@ internal sealed class ProcessSampler(
     // A restarted actor learns these again from its next read.
     private DateTimeOffset? _startTime;
     private ProcessCounters? _previous;
-    private bool _readCommandLine;
-    private string? _commandLine;
+    private (string? Name, string? Owner, string? CommandLine)? _identity;
 
-    protected override bool Read() => reader.ReadProcess(pid, includeCommandLine: !_readCommandLine) switch
+    protected override bool Read() => Read(includeIdentity: _identity is null);
+
+    private bool Read(bool includeIdentity) => reader.ReadProcess(pid, includeIdentity) switch
     {
-        ProcessCounters reading => Report(reading),
+        ProcessCounters reading => Report(reading, includeIdentity),
         Gone => false
     };
 
-    private bool Report(ProcessCounters reading)
+    private bool Report(ProcessCounters reading, bool includeIdentity)
     {
         // Same PID, different start time: the OS reused the PID. The scanner starts a new actor.
         if (_startTime is { } known && reading.StartTime is { } current && known != current)
             return false;
 
         _startTime ??= reading.StartTime;
-        if (!_readCommandLine)
-        {
-            _commandLine = reading.CommandLine;
-            _readCommandLine = true;
-        }
+        // An exec can change the name without changing the start time.
+        if (!includeIdentity && reading.Name != _identity?.Name)
+            return Read(includeIdentity: true);
+
+        if (includeIdentity)
+            _identity = (reading.Name, reading.Owner, reading.CommandLine);
 
         var elapsed = reading.StartTime.HasValue && _previous is { } previous
             ? reading.Timestamp - previous.Timestamp
             : TimeSpan.Zero;
-        dashboard.Tell(new ProcessUsage(pid, reading.StartTime, reading.Name, reading.Owner, reading.ThreadCount,
+        dashboard.Tell(new ProcessUsage(pid, reading.StartTime, reading.Name, _identity?.Owner, reading.ThreadCount,
             reading.MemoryBytes,
             Rates.TimePercent(reading.CpuTime, _previous?.CpuTime, elapsed),
             Rates.PerSecond(reading.ReadBytes, _previous?.ReadBytes, elapsed),
-            Rates.PerSecond(reading.WrittenBytes, _previous?.WrittenBytes, elapsed), _commandLine, reading.ParentPid));
+            Rates.PerSecond(reading.WrittenBytes, _previous?.WrittenBytes, elapsed), _identity?.CommandLine, reading.ParentPid));
 
         // Without a start time the next reading cannot be paired safely with this one.
         _previous = reading.StartTime.HasValue ? reading : null;
