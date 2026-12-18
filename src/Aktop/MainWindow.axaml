@@ -39,7 +39,7 @@
   </Window.Styles>
 
   <Panel>
-  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+  <ScrollViewer x:Name="DashboardScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
     <Grid x:Name="DashboardLayout" RowDefinitions="Auto,*,Auto">
       <Border x:Name="Stage" Background="#0b1a20">
         <StackPanel x:Name="StageContent">
