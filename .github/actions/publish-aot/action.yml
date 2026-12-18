@@ -60,9 +60,10 @@ runs:
         if ($IsMacOS) {
           $exe = 'out/bundle-${{ inputs.rid }}/aktop.app/Contents/MacOS/aktop'
         }
+        # aktop prints nothing unless AKTOP_LOG asks for Akka's log; the output is checked after it exits.
         $app = $IsLinux `
-          ? (Start-Process xvfb-run -ArgumentList @('-a', $exe) -PassThru) `
-          : (Start-Process $exe -PassThru)
+          ? (Start-Process xvfb-run -ArgumentList @('-a', $exe) -PassThru -RedirectStandardOutput aktop.out -RedirectStandardError aktop.err) `
+          : (Start-Process $exe -PassThru -RedirectStandardOutput aktop.out -RedirectStandardError aktop.err)
         # A crash during startup ends the process; still running after 10 s is a pass.
         Start-Sleep -Seconds 10
         if ($app.HasExited) {
@@ -83,6 +84,12 @@ runs:
           Write-Host "aktop exited after SIGTERM"
           $app.WaitForExit(10000) | Out-Null
         }
+        $printed = (Get-Content aktop.out, aktop.err -Raw) -join ''
+        if ($printed.Trim()) {
+          Write-Error "aktop printed output during startup or shutdown:`n$printed"
+          exit 1
+        }
+        Write-Host "aktop printed nothing"
 
     - name: "Verify the macOS app bundle"
       if: runner.os == 'macOS'

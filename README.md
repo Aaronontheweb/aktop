@@ -28,6 +28,16 @@ On macOS 15 or later, download the `osx-arm64` zip for Apple silicon or the `osx
 
 Run `aktop --check` to see which sources aktop can read and which process counters show `n/a`. See the [full-access guide](docs/full-access.md) for the installers, the permissions each OS needs, and how to remove them.
 
+## Logging
+
+aktop prints nothing to the console. To see Akka.NET's log while you investigate a problem, set `AKTOP_LOG` to `debug`, `info`, `warning` or `error` before you start it:
+
+```bash
+AKTOP_LOG=info dotnet run --project src/Aktop
+```
+
+On Windows PowerShell, use `$env:AKTOP_LOG = "info"` first. Any other value, or none, leaves logging off.
+
 ## Native AOT
 
 aktop publishes as a native executable with its companion libraries in one folder:
