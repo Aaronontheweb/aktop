@@ -6,6 +6,10 @@ namespace Aktop.Tests.MacOS;
 public sealed class MacOSLiveSpecs(ITestOutputHelper output)
 {
     [MacOSFact]
+    public void Current_process_command_line_is_readable() =>
+        LiveProcessCommandLine.Check(output, systemPid: 1);
+
+    [MacOSFact]
     public void Platform_reports_the_product_version_and_hardware()
     {
         var info = ReaderSet.Select().Platform.Read();

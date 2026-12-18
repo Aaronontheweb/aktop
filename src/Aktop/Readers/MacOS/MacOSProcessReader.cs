@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Text;
 
 namespace Aktop.Readers.MacOS;
 
@@ -54,7 +55,7 @@ internal sealed unsafe partial class MacOSProcessReader : IProcessReader
             : throw MacOSNative.Failure(nameof(ListAllPids), error);
     }
 
-    public ProcessReadResult ReadProcess(int pid)
+    public ProcessReadResult ReadProcess(int pid, bool includeCommandLine = false)
     {
         if (pid <= 0)
             return Gone.Instance;
@@ -89,6 +90,7 @@ internal sealed unsafe partial class MacOSProcessReader : IProcessReader
         }
 
         var timestamp = Stopwatch.GetElapsedTime(0);
+        var commandLine = includeCommandLine && identity.HasValue ? ReadCommandLine(pid) : null;
         // A PID can be reused between sysctl and the libproc calls.
         var latestSize = ReadIdentity(pid, buffer);
         if (latestSize == 0 || (identity is { } before && latestSize is > 0 &&
@@ -98,7 +100,24 @@ internal sealed unsafe partial class MacOSProcessReader : IProcessReader
         var owner = identity is { } process ? ReadOwner(process.Uid) : null;
         var cpuTime = taskInfo is { } times ? _clock.Value.Convert(times.UserTime, times.SystemTime) : (TimeSpan?)null;
         return new ProcessCounters(timestamp, identity?.StartTime, identity?.Name, owner,
-            taskInfo?.ThreadCount, cpuTime, taskInfo?.ResidentBytes, io?.ReadBytes, io?.WrittenBytes);
+            taskInfo?.ThreadCount, cpuTime, taskInfo?.ResidentBytes, io?.ReadBytes, io?.WrittenBytes, latestSize.HasValue ? commandLine : null);
+    }
+
+    private static string? ReadCommandLine(int pid)
+    {
+        int* mib = stackalloc int[] { 1, 49, pid }; // CTL_KERN, KERN_PROCARGS2
+        nuint size = 0;
+        if (MacOSNative.Sysctl(mib, 3, null, ref size, null, 0) != 0 || size <= sizeof(int))
+            return null;
+
+        var bytes = new byte[checked((int)size)];
+        fixed (byte* data = bytes)
+        {
+            // Darwin can report a denied or exited process as EINVAL.
+            if (MacOSNative.Sysctl(mib, 3, data, ref size, null, 0) != 0)
+                return null;
+        }
+        return MacOSProcessArguments.Parse(bytes.AsSpan(0, checked((int)size)));
     }
 
     private static int? ReadIdentity(int pid, Span<byte> buffer)
@@ -164,6 +183,37 @@ internal sealed unsafe partial class MacOSProcessReader : IProcessReader
 
     [LibraryImport(MacOSNative.LibSystem, EntryPoint = "mach_timebase_info")]
     private static partial int MachTimebaseInfo(out MacOSTimebase timebase);
+}
+
+internal static class MacOSProcessArguments
+{
+    public static string? Parse(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length <= sizeof(int))
+            return null;
+
+        var argc = BinaryPrimitives.ReadInt32LittleEndian(bytes);
+        var arguments = bytes[sizeof(int)..];
+        var pathEnd = arguments.IndexOf((byte)0);
+        if (argc <= 0 || pathEnd < 0)
+            return null;
+
+        // The executable path is followed by NUL padding, argv, then the environment.
+        arguments = arguments[(pathEnd + 1)..].TrimStart((byte)0);
+        var command = new StringBuilder();
+        for (var i = 0; i < argc; i++)
+        {
+            var end = arguments.IndexOf((byte)0);
+            if (end < 0)
+                return null;
+
+            if (i > 0)
+                command.Append(' ');
+            command.Append(Encoding.UTF8.GetString(arguments[..end]));
+            arguments = arguments[(end + 1)..];
+        }
+        return command.ToString();
+    }
 }
 
 internal readonly record struct MacOSProcessIdentity(string Name, uint Uid, DateTimeOffset StartTime)

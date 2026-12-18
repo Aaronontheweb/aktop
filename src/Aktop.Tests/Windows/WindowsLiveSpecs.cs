@@ -3,8 +3,12 @@ using Xunit;
 
 namespace Aktop.Tests.Windows;
 
-public sealed class WindowsLiveSpecs
+public sealed class WindowsLiveSpecs(ITestOutputHelper output)
 {
+    [WindowsFact]
+    public void Current_process_command_line_is_readable() =>
+        LiveProcessCommandLine.Check(output, systemPid: 4);
+
     [WindowsFact]
     public void Current_process_has_start_time_cpu_and_working_set()
     {

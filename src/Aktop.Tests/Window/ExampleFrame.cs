@@ -17,6 +17,12 @@ internal static class ExampleFrame
         var coreUse = new double[12];
         string[] names = ["dotnet", "rider", "firefox", "postgres", "gnome-shell", "code", "dockerd",
             "slack", "node", "containerd", "pipewire", "Xwayland", "redis-server", "nginx"];
+        string[] commands = ["dotnet run --project src/Aktop", "/opt/rider/bin/rider /work/aktop",
+            "firefox --new-window", "/usr/bin/postgres -D /var/lib/postgresql/data",
+            "gnome-shell --wayland", "/usr/share/code/code --type=renderer", "/usr/bin/dockerd -H fd://",
+            "/usr/lib/slack/slack --ozone-platform=wayland", "/usr/bin/node server.js", "/usr/bin/containerd",
+            "/usr/bin/pipewire", "/usr/bin/Xwayland :0 -rootless", "/usr/bin/redis-server 127.0.0.1:6379",
+            "nginx: worker process"];
         for (var second = 0; second <= 60; second++)
         {
             var timestamp = second * Stopwatch.Frequency;
@@ -54,7 +60,8 @@ internal static class ExampleFrame
                 var bytes = active ? (ulong)((1.9 + random.NextDouble()) * Math.Pow(.83, i) * Gb) : 5 * Mb;
                 state = state.Record(new ProcessUsage(pid, DateTimeOffset.UnixEpoch,
                     active ? names[i] : $"kworker/{i % 12}:{i % 5}", owner, active ? 6 + (14 - i) * 2 : 2,
-                    bytes, cpu, owner == "dev" ? 5 * Mb * Math.Pow(.72, i) : null, owner == "dev" ? 1 * Mb : null),
+                    bytes, cpu, owner == "dev" ? 5 * Mb * Math.Pow(.72, i) : null, owner == "dev" ? 1 * Mb : null,
+                    active ? commands[i] : null),
                     timestamp);
             }
         }

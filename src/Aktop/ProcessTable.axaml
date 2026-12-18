@@ -22,6 +22,9 @@
     <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="#1b333c" />
     </Style>
+    <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#50e8663f" />
+    </Style>
     <Style Selector="TextBlock.cell">
       <Setter Property="TextTrimming" Value="CharacterEllipsis" />
       <Setter Property="VerticalAlignment" Value="Center" />
@@ -35,9 +38,9 @@
         <TextBlock Classes="heading" Text="Processes" />
         <TextBlock x:Name="ProcessCount" Classes="secondary" VerticalAlignment="Center" />
       </StackPanel>
-      <TextBox x:Name="Filter" Grid.Column="1" PlaceholderText="Filter by name, PID or owner"
+      <TextBox x:Name="Filter" Classes="clearButton" Grid.Column="1" PlaceholderText="Filter processes"
                AutomationProperties.Name="Filter processes" TextChanged="OnFilterChanged"
-               HorizontalAlignment="Right" MaxWidth="210" Height="34" CornerRadius="6"
+               HorizontalAlignment="Right" MinWidth="136" MaxWidth="190" Height="34" CornerRadius="6"
                Padding="10,6" Background="#0b1a20" BorderBrush="#56737e" />
     </Grid>
     <StackPanel x:Name="NoticeRow" Grid.Row="1" IsVisible="False" Margin="0,2,0,4" Spacing="2">
@@ -51,31 +54,36 @@
         <Button x:Name="NameHeader" Classes="column" HorizontalAlignment="Left" Click="OnSort" />
         <Button x:Name="PidHeader" Classes="column" Grid.Column="1" Click="OnSort" />
         <Button x:Name="OwnerHeader" Classes="column" Grid.Column="2" HorizontalAlignment="Left" Click="OnSort" />
-        <Button x:Name="CpuHeader" Classes="column" Grid.Column="3" Click="OnSort" />
+        <Button x:Name="CpuHeader" Classes="column" Grid.Column="3" Click="OnSort"
+                ToolTip.Tip="CPU time in millicores: 1000m is one core fully busy." />
         <Button x:Name="MemoryHeader" Classes="column" Grid.Column="4" Click="OnSort" />
         <Button x:Name="IoHeader" Classes="column" Grid.Column="5" Click="OnSort" />
         <Button x:Name="ThreadsHeader" Classes="column" Grid.Column="6" Click="OnSort" />
+        <TextBlock x:Name="CommandHeader" Classes="cell small" Grid.Column="7" Text="Command" TextAlignment="Left" />
       </local:ProcessCells>
     </Border>
     <ListBox x:Name="Rows" Grid.Row="3" Background="Transparent" Padding="0,0,12,0"
-             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+             Focusable="True" AutoScrollToSelectedItem="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
              ScrollViewer.VerticalScrollBarVisibility="Auto">
       <ListBox.ItemsPanel>
         <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
       </ListBox.ItemsPanel>
       <ListBox.ItemTemplate>
         <DataTemplate x:DataType="local:ProcessSlot">
-          <local:ProcessCells Height="30" Profile="{Binding Profile}">
-            <TextBlock Classes="cell" Text="{Binding Name}" FontWeight="SemiBold" Margin="0,0,4,0" TextAlignment="Left" />
+          <local:ProcessCells Height="30" Profile="{Binding Profile}" Opacity="{Binding Opacity}">
+            <TextBlock x:Name="ProgramCell" Classes="cell" Text="{Binding Name}" ToolTip.Tip="{Binding CommandLine}"
+                       FontWeight="SemiBold" Margin="0,0,4,0" TextAlignment="Left" />
             <TextBlock Classes="cell secondary" Grid.Column="1" Text="{Binding Pid}" />
             <TextBlock Classes="cell secondary" Grid.Column="2" Text="{Binding Owner}" TextAlignment="Left" />
-            <Grid Grid.Column="3" ColumnDefinitions="*,50" ColumnSpacing="5">
+            <Grid Grid.Column="3" ColumnDefinitions="*,64" ColumnSpacing="5">
               <local:HistoryGraph Kind="Spark" Spark="{Binding Spark}" Height="22" IsHitTestVisible="False" />
               <TextBlock Classes="cell" Grid.Column="1" Text="{Binding Cpu}" />
             </Grid>
             <TextBlock Classes="cell" Grid.Column="4" Text="{Binding Memory}" />
             <TextBlock Classes="cell" Grid.Column="5" Text="{Binding Io}" />
             <TextBlock Classes="cell secondary" Grid.Column="6" Text="{Binding Threads}" />
+            <TextBlock x:Name="CommandCell" Classes="cell secondary" Grid.Column="7" Text="{Binding CommandLine}"
+                       TextAlignment="Left" MaxLines="1" />
           </local:ProcessCells>
         </DataTemplate>
       </ListBox.ItemTemplate>

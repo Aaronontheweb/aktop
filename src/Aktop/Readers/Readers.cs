@@ -48,7 +48,7 @@ internal interface IVolumeReader
 internal interface IProcessReader
 {
     ImmutableArray<int> ListProcesses();
-    ProcessReadResult ReadProcess(int pid);
+    ProcessReadResult ReadProcess(int pid, bool includeCommandLine = false);
 }
 
 // The compiler checks that each result switch handles both a reading and a gone item.
@@ -87,7 +87,7 @@ internal sealed record VolumeCounters(
 
 internal sealed record ProcessCounters(
     TimeSpan Timestamp, DateTimeOffset? StartTime, string? Name, string? Owner, int? ThreadCount,
-    TimeSpan? CpuTime, ulong? MemoryBytes, ulong? ReadBytes, ulong? WrittenBytes);
+    TimeSpan? CpuTime, ulong? MemoryBytes, ulong? ReadBytes, ulong? WrittenBytes, string? CommandLine = null);
 
 internal sealed record PlatformInfo(
     string? OsName, string? KernelVersion, string Architecture, string? CpuModel, int LogicalCores,
@@ -156,6 +156,6 @@ internal sealed class UnavailableReaders
     public VolumeReadResult ReadVolume(string id) =>
         new VolumeCounters(default, null, null, null, null, null, null, null);
     public ImmutableArray<int> ListProcesses() => [];
-    public ProcessReadResult ReadProcess(int pid) =>
+    public ProcessReadResult ReadProcess(int pid, bool includeCommandLine = false) =>
         new ProcessCounters(default, null, null, null, null, null, null, null, null);
 }

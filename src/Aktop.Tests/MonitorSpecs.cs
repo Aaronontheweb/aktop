@@ -90,10 +90,10 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
     public async Task A_process_created_after_a_refresh_change_inherits_the_scaled_interval()
     {
         var change = new SetRefreshInterval(TimeSpan.FromSeconds(5));
-        var scanner = await Resolve("/user/samplers/processes");
         ActorRegistry.Get<SamplersSupervisor>().Tell(change, TestActor);
         await AwaitAssertAsync(async () =>
         {
+            var scanner = await Resolve("/user/samplers/processes");
             var setting = await scanner.Ask<SetRefreshInterval>(GetRefreshInterval.Instance, Wait, Cancel);
             Assert.Equal(change, setting);
         }, Wait, cancellationToken: Cancel);
@@ -114,6 +114,34 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         // The first read can start late on a cold run while the timer started on time, so the gap
         // can fall a little short of the interval. Half of it still rules out the unscaled interval.
         Assert.True(Stopwatch.GetElapsedTime(first, second) >= change.Scale(Fast.Process) / 2);
+    }
+
+    [Theory]
+    [InlineData("/bin/worker --queue jobs")]
+    [InlineData(null)]
+    public async Task A_process_actor_reads_the_command_line_once_even_if_it_is_unavailable(string? commandLine)
+    {
+        var reads = 0;
+        var commandReads = 0;
+        var readers = new FakeReaders
+        {
+            Process = _ => FakeReaders.ProcessSample(Interlocked.Increment(ref reads), FakeReaders.Start, "worker", 0),
+            CommandLine = _ =>
+            {
+                Interlocked.Increment(ref commandReads);
+                return commandLine;
+            }
+        };
+        var readings = CreateTestProbe();
+        Sys.ActorOf(Props.Create<ProcessSampler>(readers, 42, readings.Ref, Poll, SetRefreshInterval.Default));
+
+        for (var i = 0; i < 4; i++)
+        {
+            var row = await readings.ExpectMsgAsync<ProcessUsage>(Wait, cancellationToken: Cancel);
+            Assert.Equal(commandLine, row.CommandLine);
+        }
+
+        Assert.Equal(1, Volatile.Read(ref commandReads));
     }
 
     [Fact]
