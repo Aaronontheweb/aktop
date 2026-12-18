@@ -4,7 +4,7 @@ aktop reads the counters your account can see and shows `n/a` for unavailable va
 
 ## Check your access
 
-From an extracted release on Linux or macOS, run `./aktop --check`. Once installed, run `aktop --check`. On Windows, run `.\aktop.exe --check` from PowerShell. For redirected output and a command that waits for the GUI executable to exit, use `Start-Process .\aktop.exe -ArgumentList '--check' -RedirectStandardOutput check.txt -Wait` and read `check.txt`.
+From an extracted release, run `./aktop --check` on Linux or `./aktop.app/Contents/MacOS/aktop --check` on macOS. Once installed, run `aktop --check`. On Windows, run `.\aktop.exe --check` from PowerShell. For redirected output and a command that waits for the GUI executable to exit, use `Start-Process .\aktop.exe -ArgumentList '--check' -RedirectStandardOutput check.txt -Wait` and read `check.txt`.
 
 The check takes two samples about a second apart and prints a report without opening the dashboard. It reports missing CPU and I/O deltas for processes with a known owner other than yours. When a process starts between samples, its first delta is `n/a`. The report can use the first sample's owner to classify the same process if its second sample shows `n/a`. Processes whose owners are unknown in both samples have their own count. When run through `sudo`, the report still compares against the invoking user so you can compare both runs.
 
@@ -12,7 +12,7 @@ The check takes two samples about a second apart and prints a report without ope
 
 A standard user generally cannot read disk I/O for another user's processes. Linux checks both ptrace permissions and the owner-only mode (`0400`) of `/proc/<pid>/io`. `CAP_SYS_PTRACE` satisfies the ptrace check and `CAP_DAC_READ_SEARCH` the file mode, so aktop needs both. Per-process network use is omitted. [Linux I/O access check](https://man7.org/linux/man-pages/man5/proc_pid_io.5.html) · [Linux procfs file modes](https://github.com/torvalds/linux/blob/v6.8/fs/proc/base.c)
 
-Run `sudo ./install.sh` from the extracted release, or `sudo scripts/install.sh` from the source checkout. The script copies the entire folder to `/opt/aktop`, creates `/usr/local/bin/aktop` and adds `/usr/local/share/applications/aktop.desktop`. It needs `setcap`, supplied by `libcap2-bin` on Debian and Ubuntu.
+Run `sudo ./install.sh` from the extracted release, or `sudo scripts/install.sh` from the source checkout. The script copies the entire folder to `/opt/aktop`, creates `/usr/local/bin/aktop` and adds `/usr/local/share/applications/aktop.desktop` and the launcher icons in `/usr/local/share/icons/hicolor`. It needs `setcap`, supplied by `libcap2-bin` on Debian and Ubuntu.
 
 The installed executable has `cap_dac_read_search,cap_sys_ptrace=ep`, is owned by root and your primary group, and has mode `750`. Those capabilities let the process read any file and inspect any process, which is more than aktop needs, so only you may run that copy: the script refuses to install if anyone else is in your primary group. You already have `sudo`, so this gives you nothing you didn't have; it gives nobody else anything. The installer verifies that the capability is effective and that the native graphics libraries load in secure-execution mode. It stops if that launch or either library fails.
 
@@ -39,15 +39,15 @@ sudo setcap cap_dac_read_search,cap_sys_ptrace=ep /opt/aktop/aktop
 /opt/aktop/aktop --check
 ```
 
-After the check confirms secure execution and graphics loading, link the command with `sudo ln -sfn /opt/aktop/aktop /usr/local/bin/aktop`. To add the launcher, copy the `[Desktop Entry]` block from `install.sh` to `/usr/local/share/applications/aktop.desktop` as root. If the check fails, remove the capability with `sudo setcap -r /opt/aktop/aktop` and remove the installation.
+After the check confirms secure execution and graphics loading, link the command with `sudo ln -sfn /opt/aktop/aktop /usr/local/bin/aktop`. To add the launcher, copy the `[Desktop Entry]` block from `install.sh` to `/usr/local/share/applications/aktop.desktop` as root. Install each `assets/icon/png/aktop-<size>.png` as `<size>x<size>/apps/aktop.png` under `/usr/local/share/icons/hicolor`, and install `assets/icon/aktop.svg` as `scalable/apps/aktop.svg` there. If the check fails, remove the capability with `sudo setcap -r /opt/aktop/aktop` and remove the installation.
 
-To uninstall, use `sudo ./uninstall.sh` from the extracted release or `sudo scripts/uninstall.sh` from the checkout. By hand, remove `/usr/local/bin/aktop`, `/usr/local/share/applications/aktop.desktop`, and `/opt/aktop` as root. Removing the binary removes its file capability.
+To uninstall, use `sudo ./uninstall.sh` from the extracted release or `sudo scripts/uninstall.sh` from the checkout. By hand, remove `/usr/local/bin/aktop`, `/usr/local/share/applications/aktop.desktop`, the aktop icon files under `/usr/local/share/icons/hicolor` and `/opt/aktop` as root. Removing the binary removes its file capability.
 
 ## macOS
 
 macOS hides CPU time, memory, thread counts and disk I/O for other users' processes from a standard user. CI observed these as `n/a` for root processes including `launchd`. macOS supplies no disk busy time. APFS volumes on the same physical disk share the disk I/O counters. Per-process network use is omitted.
 
-Run `sudo ./install.sh` from the extracted release, or `sudo scripts/install.sh` from the source checkout. It installs the whole folder at `/usr/local/lib/aktop`, clears its quarantine attribute and links `/usr/local/bin/aktop`. Quarantine removal applies to the copy you are choosing to trust, so use a release you trust. The script also creates `/usr/local/bin/aktop-admin`.
+Run `sudo ./install.sh` from the extracted release, or `sudo scripts/install.sh` from the source checkout. From source, the script publishes aktop and builds the ad-hoc-signed bundle. It installs `/Applications/aktop.app`, clears its quarantine attribute and links `/usr/local/bin/aktop` to the executable inside the bundle. Use a release you trust when clearing quarantine. The script also creates `/usr/local/bin/aktop-admin`, which runs the same executable with elevation.
 
 Run `aktop-admin` from Terminal in your signed-in desktop session. It asks `sudo` for authentication each time and runs the whole GUI as root. `launchctl asuser` selects your GUI session while the process keeps root's credentials. `sudo -H` sets `HOME` to root's home so writes there belong to root. Use `aktop --check` and `aktop-admin --check` to compare the reports. The elevated report should show `Full access: yes (root)` and fewer other-user memory and CPU readings marked `n/a`.
 
@@ -56,17 +56,17 @@ Run `aktop-admin` from Terminal in your signed-in desktop session. It asks `sudo
 From a trusted extracted release, run the following for a new installation.
 
 ```sh
-sudo install -d -m 755 /usr/local/lib/aktop /usr/local/bin
-sudo cp -R . /usr/local/lib/aktop/
-sudo chown -R root:wheel /usr/local/lib/aktop
-sudo chmod -R a-s,a-t,u=rwX,go=rX /usr/local/lib/aktop
-sudo ln -sfn /usr/local/lib/aktop/aktop /usr/local/bin/aktop
-sudo xattr -r /usr/local/lib/aktop
+sudo install -d -m 755 /Applications /usr/local/bin
+sudo ditto aktop.app /Applications/aktop.app
+sudo chown -R root:wheel /Applications/aktop.app
+sudo chmod -R a-s,a-t,u=rwX,go=rX /Applications/aktop.app
+sudo ln -sfn /Applications/aktop.app/Contents/MacOS/aktop /usr/local/bin/aktop
+sudo xattr -r /Applications/aktop.app
 ```
 
-If the last command lists `com.apple.quarantine`, clear it with `sudo xattr -dr com.apple.quarantine /usr/local/lib/aktop`. For an elevated launch from Terminal, run `sudo -k -H /bin/launchctl asuser "$(id -u)" /usr/local/lib/aktop/aktop`. Append `--check` for the report.
+If the last command lists `com.apple.quarantine`, clear it with `sudo xattr -dr com.apple.quarantine /Applications/aktop.app`. Open the bundle in Finder for a standard launch. For an elevated launch from Terminal, run `sudo -k -H /bin/launchctl asuser "$(id -u)" /Applications/aktop.app/Contents/MacOS/aktop`. Append `--check` for the report.
 
-To uninstall, use `sudo ./uninstall.sh` from the extracted release or `sudo scripts/uninstall.sh` from the checkout. By hand, remove `/usr/local/bin/aktop`, `/usr/local/bin/aktop-admin` and `/usr/local/lib/aktop` as root.
+To uninstall, use `sudo ./uninstall.sh` from the extracted release or `sudo scripts/uninstall.sh` from the checkout. By hand, remove `/usr/local/bin/aktop`, `/usr/local/bin/aktop-admin` and `/Applications/aktop.app` as root.
 
 ## Windows
 

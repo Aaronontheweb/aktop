@@ -5,12 +5,13 @@ fail() { printf 'aktop: %s\n' "$*" >&2; exit 1; }
 
 [[ $(id -u) == 0 ]] || fail 'Run this installer with sudo.'
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+repo=$(dirname -- "$script_dir")
 invoker=${SUDO_USER:-}
 os=$(uname -s)
 case "$os/$(uname -m)" in
-    Linux/x86_64) rid=linux-x64; destination=/opt/aktop ;;
-    Darwin/arm64) rid=osx-arm64; destination=/usr/local/lib/aktop ;;
-    Darwin/x86_64) rid=osx-x64; destination=/usr/local/lib/aktop ;;
+    Linux/x86_64) rid=linux-x64; destination=/opt/aktop; executable=aktop ;;
+    Darwin/arm64) rid=osx-arm64; destination=/Applications/aktop.app; executable=Contents/MacOS/aktop ;;
+    Darwin/x86_64) rid=osx-x64; destination=/Applications/aktop.app; executable=Contents/MacOS/aktop ;;
     *) fail "Unsupported platform: $os/$(uname -m)." ;;
 esac
 
@@ -33,10 +34,9 @@ if [[ $# == 2 && $1 == --publish-dir ]]; then
     payload=$(cd -- "$2" && pwd -P)
 elif [[ $# != 0 ]]; then
     fail 'Usage: sudo install.sh [--publish-dir DIRECTORY]'
-elif [[ -f $script_dir/aktop ]]; then
+elif [[ -f $script_dir/aktop || -f $script_dir/aktop.app/Contents/MacOS/aktop ]]; then
     payload=$script_dir
 else
-    repo=$(dirname -- "$script_dir")
     [[ -f $repo/src/Aktop/Aktop.csproj ]] || fail 'No release binary or source checkout found.'
     [[ -n $invoker && $invoker != root ]] || fail 'Use sudo from a non-root account to publish the source.'
     build=$(mktemp -d /tmp/aktop-publish.XXXXXXXX)
@@ -51,18 +51,54 @@ else
     ' bash "$repo" "$rid" "$payload"
     find "$payload" \( -name '*.dbg' -o -name '*.pdb' -o -name '*.dSYM' \) -prune -exec rm -rf {} +
 fi
-[[ -f $payload/aktop ]] || fail "No aktop executable in $payload."
+
+if [[ $os == Darwin ]]; then
+    if [[ -f $payload/aktop.app/$executable ]]; then
+        payload=$payload/aktop.app
+    elif [[ ! -f $payload/$executable ]]; then
+        [[ -f $payload/aktop && -x $repo/scripts/make-app-bundle.sh ]] ||
+            fail "No aktop.app in $payload. Build a bundle from the source checkout or extract a macOS release."
+        [[ -n $invoker && $invoker != root ]] || fail 'Use sudo from a non-root account to build the bundle.'
+        if [[ -z $build ]]; then
+            build=$(mktemp -d /tmp/aktop-publish.XXXXXXXX)
+            chown "$invoker" "$build"
+        fi
+        sudo -H -u "$invoker" -- bash -c '
+            set -e
+            cd -- "$1"
+            dotnet=$(command -v dotnet || printf "%s/.dotnet/dotnet" "$HOME")
+            version=$("$dotnet" msbuild src/Aktop/Aktop.csproj -nologo -getProperty:VersionPrefix)
+            scripts/make-app-bundle.sh "$2" "$3" "$version"
+        ' bash "$repo" "$payload" "$build"
+        payload=$build/aktop.app
+    fi
+    [[ -f $payload/Contents/Info.plist && -f $payload/Contents/Resources/aktop.icns ]] ||
+        fail "Incomplete app bundle in $payload."
+else
+    icon_dir=$payload/assets/icon
+    if [[ ! -f $icon_dir/aktop.svg ]]; then icon_dir=$repo/assets/icon; fi
+    icon_sizes=(16 32 48 64 128 256 512)
+    for size in "${icon_sizes[@]}"; do
+        [[ -f $icon_dir/png/aktop-$size.png ]] || fail "Missing the $size px icon in $icon_dir."
+    done
+    [[ -f $icon_dir/aktop.svg ]] || fail "Missing aktop.svg in $icon_dir."
+fi
+[[ -f $payload/$executable ]] || fail "No aktop executable in $payload."
 
 mkdir -p -- "$(dirname -- "$destination")" /usr/local/bin
 if [[ -e $destination || -L $destination ]]; then
-    [[ ! -L $destination && -f $destination/aktop ]] || fail "$destination is not an aktop installation."
+    [[ ! -L $destination && -f $destination/$executable ]] || fail "$destination is not an aktop installation."
 fi
 stage=$(mktemp -d "$destination.install.XXXXXXXX")
-cp -R -- "$payload/." "$stage/"
+if [[ $os == Darwin ]]; then
+    ditto "$payload" "$stage"
+else
+    cp -R -- "$payload/." "$stage/"
+fi
 [[ -z $(find "$stage" ! -type d ! -type f -print) ]] || fail 'The published folder contains a non-regular entry.'
 chown -R 0:0 "$stage"
 chmod -R a-s,a-t,u=rwX,go=rX "$stage"
-chmod 755 "$stage" "$stage/aktop"
+chmod 755 "$stage" "$stage/$executable"
 
 if [[ $os == Linux ]]; then
     [[ -n $invoker && $invoker != root ]] || fail 'Use sudo from the account that will run aktop.'
@@ -104,16 +140,28 @@ if [[ -d $destination ]]; then
 fi
 mv -- "$stage" "$destination"
 stage=''
-ln -sfn -- "$destination/aktop" /usr/local/bin/aktop
+ln -sfn -- "$destination/$executable" /usr/local/bin/aktop
 printf 'Installed %s and linked /usr/local/bin/aktop.\n' "$destination"
 
 if [[ $os == Linux ]]; then
+    hicolor=/usr/local/share/icons/hicolor
+    for size in "${icon_sizes[@]}"; do
+        icon_path=$hicolor/${size}x${size}/apps
+        install -d -m 755 "$icon_path"
+        install -m 644 "$icon_dir/png/aktop-$size.png" "$icon_path/aktop.png"
+    done
+    install -d -m 755 "$hicolor/scalable/apps"
+    install -m 644 "$icon_dir/aktop.svg" "$hicolor/scalable/apps/aktop.svg"
+    if command -v gtk-update-icon-cache >/dev/null; then
+        gtk-update-icon-cache -f -t "$hicolor"
+    fi
     mkdir -p /usr/local/share/applications
     cat > /usr/local/share/applications/aktop.desktop <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=aktop
 Exec=/usr/local/bin/aktop
+Icon=aktop
 Terminal=false
 Categories=System;Monitor;
 EOF
@@ -122,7 +170,7 @@ EOF
 else
     cat > /usr/local/bin/aktop-admin <<'EOF'
 #!/bin/sh
-exec /usr/bin/sudo -k -H -- /bin/launchctl asuser "$(/usr/bin/id -u)" /usr/local/lib/aktop/aktop "$@"
+exec /usr/bin/sudo -k -H -- /bin/launchctl asuser "$(/usr/bin/id -u)" /Applications/aktop.app/Contents/MacOS/aktop "$@"
 EOF
     chmod 755 /usr/local/bin/aktop-admin
     printf 'Cleared quarantine and added /usr/local/bin/aktop-admin for an elevated launch.\n'

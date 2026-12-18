@@ -2,7 +2,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="using:Aktop"
         x:Class="Aktop.MainWindow" x:DataType="local:MainWindow"
-        Title="aktop" Width="1360" Height="900" MinWidth="420" MinHeight="460"
+        Title="aktop" Icon="avares://aktop/Assets/aktop-256.png"
+        Width="1360" Height="900" MinWidth="420" MinHeight="460"
         RequestedThemeVariant="Dark" Background="#13262d" Foreground="#edf4f4"
         FontFamily="avares://aktop/Fonts#Archivo" FontSize="13" UseLayoutRounding="True">
   <Window.Styles>

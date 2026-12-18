@@ -12,6 +12,12 @@ outputs:
   directory:
     description: Folder holding the published binary.
     value: out/${{ inputs.rid }}
+  bundle-directory:
+    description: Folder holding aktop.app on macOS.
+    value: out/bundle-${{ inputs.rid }}
+  bundle-version:
+    description: Numeric version used in the macOS bundle.
+    value: ${{ steps.bundle.outputs.version }}
 
 runs:
   using: composite
@@ -34,10 +40,26 @@ runs:
         # Debug symbols are large and not part of what we ship.
         find out/${{ inputs.rid }} \( -name '*.dbg' -o -name '*.pdb' -o -name '*.dSYM' \) -prune -exec rm -rf {} +
 
+    - name: "Build the macOS app bundle"
+      id: bundle
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME =~ ^v?([0-9]+\.[0-9]+\.[0-9]+)([-+].*)?$ ]]; then
+          version=${BASH_REMATCH[1]}
+        else
+          version=$(dotnet msbuild src/Aktop/Aktop.csproj -nologo -getProperty:VersionPrefix)
+        fi
+        scripts/make-app-bundle.sh out/${{ inputs.rid }} out/bundle-${{ inputs.rid }} "$version"
+        printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
     - name: "Check that the binary starts"
       shell: pwsh
       run: |
         $exe = Join-Path 'out/${{ inputs.rid }}' ($IsWindows ? 'aktop.exe' : 'aktop')
+        if ($IsMacOS) {
+          $exe = 'out/bundle-${{ inputs.rid }}/aktop.app/Contents/MacOS/aktop'
+        }
         $app = $IsLinux `
           ? (Start-Process xvfb-run -ArgumentList @('-a', $exe) -PassThru) `
           : (Start-Process $exe -PassThru)
@@ -51,7 +73,7 @@ runs:
           Stop-Process -Id $app.Id
         } else {
           # SIGTERM (logout, kill, a service manager) must close the window and end the process.
-          $aktop = Get-Process -Name aktop | Select-Object -First 1
+          $aktop = $IsMacOS ? $app : (Get-Process -Name aktop | Select-Object -First 1)
           kill -TERM $aktop.Id
           if (-not $aktop.WaitForExit(10000)) {
             Stop-Process -Id $aktop.Id -Force
@@ -60,4 +82,33 @@ runs:
           }
           Write-Host "aktop exited after SIGTERM"
           $app.WaitForExit(10000) | Out-Null
+        }
+
+    - name: "Verify the macOS app bundle"
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        bundle=out/bundle-${{ inputs.rid }}/aktop.app
+        plutil -lint "$bundle/Contents/Info.plist"
+        codesign --verify --deep --strict "$bundle"
+
+    - name: "Verify the Windows executable icon"
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Add-Type @'
+        using System;
+        using System.Runtime.InteropServices;
+
+        public static class ExecutableIcons
+        {
+            [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+            public static extern uint ExtractIconExW(
+                string path, int index, IntPtr largeIcons, IntPtr smallIcons, uint count);
+        }
+        '@
+        $exe = (Resolve-Path 'out/${{ inputs.rid }}/aktop.exe').Path
+        # Index -1 with null outputs counts the executable's icon resources.
+        if ([ExecutableIcons]::ExtractIconExW($exe, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 1) {
+          throw "Expected one Win32 icon group in $exe."
         }
