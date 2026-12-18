@@ -22,6 +22,7 @@ internal sealed partial class MainWindow : Window, IDashboardView
     private static readonly IBrush BatteryNormal = HistoryGraph.Brush("#a9bec5");
     private readonly long _startedAt;
     private readonly PlatformInfo _platform;
+    private readonly StartupProbe? _startupProbe;
     private int _refreshIndex = 1;
     private DashboardFrame? _previous;
     private TimeSpan? _startupTime;
@@ -34,10 +35,11 @@ internal sealed partial class MainWindow : Window, IDashboardView
     public event Action<SetRefreshInterval>? RefreshChanged;
     public SetRefreshInterval Refresh => new(RefreshIntervals[_refreshIndex]);
 
-    public MainWindow(long startedAt, PlatformInfo platform)
+    public MainWindow(long startedAt, PlatformInfo platform, StartupProbe? startupProbe = null)
     {
         _startedAt = startedAt;
         _platform = platform;
+        _startupProbe = startupProbe;
         InitializeComponent();
         FasterRefresh.Click += (_, _) => ChangeRefresh(-1);
         SlowerRefresh.Click += (_, _) => ChangeRefresh(1);
@@ -148,6 +150,7 @@ internal sealed partial class MainWindow : Window, IDashboardView
         if (_previous is null || !ReferenceEquals(_previous.Volumes, frame.Volumes) || _previous.DiskHistory != frame.DiskHistory)
             ApplyVolumes(frame.Volumes);
         _previous = frame;
+        _startupProbe?.AfterApply(this, frame);
     }
 
     public void ShowError(string message) => Footer.Text = $"Monitoring failed. {message}";

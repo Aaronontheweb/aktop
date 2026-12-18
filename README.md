@@ -79,6 +79,38 @@ open out/aktop.app
 
 Regenerate the platform icons after editing the artwork in `assets/icon/` by running `scripts/build-icons.py` with `rsvg-convert` and Python Pillow installed.
 
+## Native AOT vs JIT
+
+Run this from the repo on a quiet desktop with PowerShell 7, the .NET SDK from `global.json`, and the Native AOT toolchain listed above.
+
+```shell
+pwsh scripts/measure-startup.ps1
+```
+
+The script publishes three builds for the host architecture. The framework-dependent JIT build uses the installed .NET runtime. The self-contained JIT build ships the runtime without trimming. Native AOT uses the same publish settings as CI. The script rotates the build order over seven runs per build. Use `-Runs` to change the sample count. Leave the window visible and avoid interacting with it during the run. Linux uses the current `DISPLAY`. CI runs Linux under Xvfb and uploads one table per target. CI runners are shared machines, so expect timing and memory to vary with host load, graphics backend, and the processes the dashboard monitors.
+
+- **Publish** is the uncompressed folder size after debug symbols are removed.
+- **Without native graphics libraries** subtracts Skia, HarfBuzz, Avalonia Native, and ANGLE. The self-contained build still counts the .NET runtime and its native files.
+- **First data frame** is the median time from OS process start through the Avalonia compositor drawing a dashboard frame with live data.
+- **Working set at first frame** and **working set at 30 s** are median resident process memory at those points. The 30-second interval starts at process launch.
+
+The script saves the table at `artifacts/measure/<rid>/<run>/results.md`.
+
+| Target | Build | Publish (MiB) | Without native graphics libraries (MiB) | First data frame (ms) | Working set at first frame (MiB) | Working set at 30 s (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| linux-x64 | JIT, framework-dependent | | | | | |
+| linux-x64 | JIT, self-contained | | | | | |
+| linux-x64 | Native AOT | | | | | |
+| win-x64 | JIT, framework-dependent | | | | | |
+| win-x64 | JIT, self-contained | | | | | |
+| win-x64 | Native AOT | | | | | |
+| osx-arm64 | JIT, framework-dependent | | | | | |
+| osx-arm64 | JIT, self-contained | | | | | |
+| osx-arm64 | Native AOT | | | | | |
+| osx-x64 | JIT, framework-dependent | | | | | |
+| osx-x64 | JIT, self-contained | | | | | |
+| osx-x64 | Native AOT | | | | | |
+
 ## How the actors are organized
 
 ```mermaid
