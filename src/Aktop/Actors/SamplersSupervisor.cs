@@ -25,6 +25,7 @@ internal sealed class SamplersSupervisor : ReceiveActor
         Context.ActorOf(Props.Create<CpuClockSampler>(readers.CpuClock, dashboard, options.CpuSensors), "cpu-clock");
         Context.ActorOf(Props.Create<LoadAverageSampler>(readers.LoadAverage, dashboard, options.CpuSensors), "load-average");
         Context.ActorOf(Props.Create<CpuTemperatureSampler>(readers.CpuTemperature, dashboard, options.CpuSensors), "cpu-temperature");
+        Context.ActorOf(Props.Create<BatterySampler>(readers.Battery, dashboard, options), "battery");
         Context.ActorOf(Props.Create<MemorySampler>(readers.Memory, dashboard, options.Memory), "memory");
         Context.ActorOf(Props.Create<NetworkSampler>(readers.Network, dashboard, options.Network), "network");
         Context.ActorOf(Props.Create<VolumeScanner>(readers.Volumes, dashboard, options), "disks");

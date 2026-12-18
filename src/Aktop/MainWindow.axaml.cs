@@ -19,6 +19,7 @@ internal sealed partial class MainWindow : Window, IDashboardView
         [TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5)];
     private static readonly IBrush SwapWarning = HistoryGraph.Brush("#ffab73");
     private static readonly IBrush SwapCritical = HistoryGraph.Brush("#e8663f");
+    private static readonly IBrush BatteryNormal = HistoryGraph.Brush("#a9bec5");
     private readonly long _startedAt;
     private readonly PlatformInfo _platform;
     private int _refreshIndex = 1;
@@ -49,14 +50,11 @@ internal sealed partial class MainWindow : Window, IDashboardView
         OsName.Text = platform.OsName ?? RuntimeInformation.OSDescription;
         Kernel.Text = $"{platform.KernelVersion ?? "n/a"}, {platform.Architecture}";
         CpuModel.Text = platform.CpuModel ?? "CPU model n/a";
+        CpuShape.Text = Display.CpuShape(platform);
         ProcessPanel.ShowUnavailableNotice = OperatingSystem.IsMacOS() ||
             platform.OsName?.StartsWith("macOS", StringComparison.OrdinalIgnoreCase) == true;
-        LimitsNote.IsVisible = !platform.Limits.IsEmpty;
-        var limits = string.Join(Environment.NewLine, platform.Limits);
-        ToolTip.SetTip(LimitsNote, $"{limits}{Environment.NewLine}{Environment.NewLine}Click for how to see everything.");
+        ShowLimits(batteryUnavailable: false);
         LimitsNote.PointerPressed += (_, _) => ProcessTable.OpenFullAccessGuide(this);
-        ToolTip.SetTip(CpuModel, platform.CpuModel);
-        AutomationProperties.SetName(LimitsNote, limits);
         SizeChanged += (_, args) => ArrangeDashboard(args.NewSize);
         NetworkPanel.SizeChanged += (_, args) => NetworkScroll.MaxHeight =
             Math.Clamp(args.NewSize.Height - NetworkGraph.MinHeight - 47, 0, 176);
@@ -67,6 +65,8 @@ internal sealed partial class MainWindow : Window, IDashboardView
     {
         Dispatcher.UIThread.VerifyAccess();
         UpdateMachine(frame);
+        if (_previous is null || !_previous.Battery.Equals(frame.Battery))
+            ShowBattery(frame.Battery);
         ProcessPanel.Apply(frame);
 
         if (_previous is null || _previous.CpuMegahertz != frame.CpuMegahertz)
@@ -243,6 +243,56 @@ internal sealed partial class MainWindow : Window, IDashboardView
         return Math.Ceiling(peak * 1.1 / step) * step;
     }
 
+    private void ShowLimits(bool batteryUnavailable)
+    {
+        var lines = batteryUnavailable ? _platform.Limits.Add(_platform.BatteryLimit) : _platform.Limits;
+        var limits = string.Join(Environment.NewLine, lines);
+        LimitsNote.IsVisible = !lines.IsEmpty;
+        ToolTip.SetTip(LimitsNote, $"{limits}{Environment.NewLine}{Environment.NewLine}Click for how to see everything.");
+        AutomationProperties.SetName(LimitsNote, limits);
+    }
+
+    private void ShowBattery(BatteryReadResult result)
+    {
+        var (visible, reading, unavailable) = result switch
+        {
+            NoBattery => (false, (BatteryReading?)null, false),
+            BatteryReading battery => (true, battery, false),
+            Unavailable => (true, null, true)
+        };
+
+        BatteryItem.IsVisible = visible;
+        ShowLimits(unavailable);
+        BatteryPercent.Text = Display.Percent(reading?.Percent);
+        BatteryCharging.IsVisible = reading?.State == BatteryState.Charging;
+        BatteryFill.Width = reading is null ? 0 : 13 * reading.Percent / 100;
+        BatteryFill.Background = reading is { State: BatteryState.Discharging } ? reading.Percent switch
+        {
+            < 10 => SwapCritical,
+            < 20 => SwapWarning,
+            _ => BatteryNormal
+        } : BatteryNormal;
+        BatteryTime.IsVisible = reading?.Remaining is not null;
+        BatteryTime.Text = reading?.Remaining is { } time
+            ? $"{Display.BatteryTime(time)} {(BatteryCharging.IsVisible ? "to full" : "left")}" : null;
+        ToolTip.SetTip(BatteryItem, reading is null ? (unavailable ? _platform.BatteryLimit : null) : BatteryTip(reading));
+    }
+
+    private static string BatteryTip(BatteryReading reading)
+    {
+        var state = reading.State switch
+        {
+            BatteryState.Charging => "Charging",
+            BatteryState.Discharging => "Discharging",
+            BatteryState.Full => "Full",
+            BatteryState.NotCharging => "Plugged in, not charging",
+            _ => throw new ArgumentOutOfRangeException(nameof(reading))
+        };
+        var power = reading.OnAc switch { true => "AC power", false => "Battery power", null => "AC status unknown" };
+        var time = reading.Remaining is { } remaining ? $"{Environment.NewLine}{remaining:c}" : "";
+        return $"{state} · {power}{time}";
+    }
+
     private void ArrangeDashboard(Size size)
     {
         var (width, height) = size;
@@ -264,7 +314,10 @@ internal sealed partial class MainWindow : Window, IDashboardView
         var legendBelow = width < 700;
         Place(CpuLegend, legendBelow ? 1 : 0, legendBelow ? 0 : 1, legendBelow ? 2 : 1);
         CpuLegend.Margin = legendBelow ? new Thickness(0, 5, 0, 0) : default;
-        CpuModel.MaxWidth = width - (legendBelow ? 196 : 532);
+        CpuShape.IsVisible = wide;
+        CpuShape.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        CpuModel.MaxWidth = width - (legendBelow ? 196 : 532) - (wide ? CpuShape.DesiredSize.Width + 8 : 0);
+        ToolTip.SetTip(CpuModel, wide ? _platform.CpuModel : $"{CpuModel.Text}{Environment.NewLine}{CpuShape.Text}");
 
         var nowWidth = big ? 312 : wide ? 248 : narrow ? 116 : 202;
         var totalHeight = big ? 104 : wide ? 84 : narrow ? 56 : 54;

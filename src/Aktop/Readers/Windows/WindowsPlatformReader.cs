@@ -31,6 +31,8 @@ internal sealed partial class WindowsPlatformReader : IPlatformReader
             RuntimeInformation.OSArchitecture.ToString(), ReadRegistryString(ProcessorKey, "ProcessorNameString"),
             checked((int)coreCount), bootTime)
         {
+            CpuShape = WindowsCpuTopology.Read(),
+            BatteryLimit = "Battery shows n/a when Windows power status is unavailable or reports an unknown battery.",
             Limits =
             [
                 "Process I/O counts all file, device and network I/O, not only disk.",

@@ -1,9 +1,28 @@
+using Aktop.Readers;
 using Aktop.Actors;
 
 namespace Aktop;
 
 internal static class Display
 {
+    public static string CpuShape(PlatformInfo platform)
+    {
+        var threads = platform.LogicalCores == 1 ? "1 thread" : $"{platform.LogicalCores} threads";
+        if (platform.CpuShape.Physical is not { } physical)
+            return threads;
+
+        var cores = physical == 1 ? "1 core" : $"{physical} cores";
+        if (platform.CpuShape is { Performance: { } performance, Efficiency: { } efficiency })
+            cores += $" ({performance} performance, {efficiency} efficiency)";
+        return physical == platform.LogicalCores ? cores : $"{cores}, {threads}";
+    }
+
+    public static string BatteryTime(TimeSpan remaining)
+    {
+        var hours = (long)remaining.TotalHours;
+        return hours > 0 ? $"{hours} h {remaining.Minutes} m" : $"{remaining.Minutes} m";
+    }
+
     private static readonly string[] Units = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
 
     public static string Percent(double? value, string format = "F0") =>

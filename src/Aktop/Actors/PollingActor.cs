@@ -6,6 +6,8 @@ internal sealed record PollingOptions
 {
     public TimeSpan Cpu { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan CpuSensors { get; init; } = TimeSpan.FromSeconds(1);
+    public TimeSpan Battery { get; init; } = TimeSpan.FromSeconds(10);
+    public TimeSpan NoBattery { get; init; } = TimeSpan.FromSeconds(60);
     public TimeSpan Memory { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan Network { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan Volume { get; init; } = TimeSpan.FromSeconds(2);
@@ -37,7 +39,7 @@ internal abstract class PollingActor : ReceiveActor, IWithTimers
     private readonly bool _stagger;
     public ITimerScheduler Timers { get; set; } = null!;
     protected SetRefreshInterval Refresh { get; private set; }
-    protected TimeSpan PollInterval => Refresh.Scale(_baseline);
+    protected virtual TimeSpan PollInterval => Refresh.Scale(_baseline);
 
     protected PollingActor(TimeSpan baseline, SetRefreshInterval? refresh = null, bool stagger = false)
     {

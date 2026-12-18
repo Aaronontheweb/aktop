@@ -35,6 +35,120 @@ public sealed partial class DashboardWindowSpecs
         new(3, null, "zed", null, null, null, null, null, null)
     ];
 
+    [AvaloniaTheory]
+    [InlineData(1360, 6, null, null, 12, "6 cores, 12 threads")]
+    [InlineData(1360, 10, 6, 4, 16, "10 cores (6 performance, 4 efficiency), 16 threads")]
+    [InlineData(1360, 8, null, null, 8, "8 cores")]
+    [InlineData(1360, null, null, null, 16, "16 threads")]
+    [InlineData(760, 10, 6, 4, 16, "10 cores (6 performance, 4 efficiency), 16 threads")]
+    public void Cpu_shape_is_visible_in_the_wide_heading_and_in_the_model_tooltip_on_narrow_windows(
+        int width, int? physical, int? performance, int? efficiency, int logical, string expected)
+    {
+        var window = Open(width, platform: Machine with
+        {
+            CpuShape = new(physical, performance, efficiency), LogicalCores = logical
+        });
+        try
+        {
+            var shape = Find<TextBlock>(window, "CpuShape");
+            Assert.Equal(expected, shape.Text);
+            Assert.Equal(width == 1360, shape.IsVisible);
+            if (!shape.IsVisible)
+                Assert.EndsWith(expected, Assert.IsType<string>(ToolTip.GetTip(Find<TextBlock>(window, "CpuModel"))));
+            else
+            {
+                var legend = Find<StackPanel>(window, "CpuLegend");
+                var limits = Find<TextBlock>(window, "LimitsNote");
+                Assert.True(limits.TranslatePoint(new Point(limits.Bounds.Width, 0), window)?.X
+                            <= legend.TranslatePoint(default, window)?.X);
+            }
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Battery_appearance_tracks_availability_charge_state_and_remaining_time()
+    {
+        var window = Open();
+        try
+        {
+            var item = Find<StackPanel>(window, "BatteryItem");
+            var percent = Find<TextBlock>(window, "BatteryPercent");
+            var time = Find<TextBlock>(window, "BatteryTime");
+            var mark = Find<TextBlock>(window, "BatteryCharging");
+            var fill = Find<Border>(window, "BatteryFill");
+            var limits = Find<TextBlock>(window, "LimitsNote");
+            window.Apply(new DashboardFrame());
+            Assert.False(item.IsVisible);
+            Assert.DoesNotContain(Machine.BatteryLimit, Assert.IsType<string>(ToolTip.GetTip(limits)));
+
+            var reading = new BatteryReading(82, BatteryState.Discharging, false, TimeSpan.FromMinutes(134));
+            window.Apply(new DashboardFrame { Battery = reading });
+            Assert.True(item.IsVisible);
+            Assert.Equal("82%", percent.Text);
+            Assert.Equal("2 h 14 m left", time.Text);
+            Assert.True(time.IsVisible);
+            Assert.False(mark.IsVisible);
+            Assert.Equal(13 * .82, fill.Width, 6);
+            var tip = Assert.IsType<string>(ToolTip.GetTip(item));
+            Assert.StartsWith("Discharging", tip);
+            Assert.EndsWith("02:14:00", tip);
+
+            foreach (var (value, color) in new[] { (20, "#a9bec5"), (19, "#ffab73"), (10, "#ffab73"), (9, "#e8663f") })
+            {
+                window.Apply(new DashboardFrame { Battery = reading with { Percent = value } });
+                Assert.Equal(Color.Parse(color), Assert.IsAssignableFrom<ISolidColorBrush>(fill.Background).Color);
+            }
+
+            window.Apply(new DashboardFrame
+            {
+                Battery = new BatteryReading(9, BatteryState.Charging, true, TimeSpan.FromMinutes(40))
+            });
+            Assert.True(mark.IsVisible);
+            Assert.Equal("40 m to full", time.Text);
+            Assert.Equal(Color.Parse("#a9bec5"), Assert.IsAssignableFrom<ISolidColorBrush>(fill.Background).Color);
+
+            window.Apply(new DashboardFrame { Battery = Unavailable.Instance });
+            Assert.True(item.IsVisible);
+            Assert.Equal("n/a", percent.Text);
+            Assert.False(time.IsVisible);
+            Assert.False(mark.IsVisible);
+            Assert.Contains(Machine.BatteryLimit, Assert.IsType<string>(ToolTip.GetTip(limits)));
+
+            window.Apply(new DashboardFrame());
+            Assert.False(item.IsVisible);
+            Assert.DoesNotContain(Machine.BatteryLimit, Assert.IsType<string>(ToolTip.GetTip(limits)));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Example_dashboard_with_battery_renders_at_1360_by_900()
+    {
+        var window = Open(platform: Machine with { CpuShape = new(6) });
+        try
+        {
+            window.Apply(ExampleFrame.CreateWithBattery());
+            using var image = window.CaptureRenderedFrame();
+            Assert.NotNull(image);
+            Assert.Equal(new PixelSize(1360, 900), image.PixelSize);
+            Assert.Equal("82%", Find<TextBlock>(window, "BatteryPercent").Text);
+            var destination = Path.Combine(AppContext.BaseDirectory, "dashboard-screenshots");
+            Directory.CreateDirectory(destination);
+            image.Save(Path.Combine(destination, "shape-headless-battery-1360.png"), PngBitmapEncoderOptions.Default);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     [AvaloniaFact]
     public void Sorting_each_column_persists_across_frames_and_toggles_direction()
     {
