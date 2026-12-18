@@ -48,6 +48,8 @@ flowchart TD
 - **A process actor stops itself** when its process is gone, or when the PID now belongs to a process with a different start time. The next scan starts a new actor. Volumes work the same way.
 - **The dashboard** keeps the latest readings and the graph history. It watches each process actor, so a row leaves the table when its actor terminates. No separate "process exited" message is needed.
 
+The process table's **Tree** view groups processes by parent PID. A launcher is a process whose job includes starting other programs, such as `systemd`, `gnome-shell`, `launchd`, or `explorer.exe`. Its direct children appear as top-level rows so you can find your apps without opening layers of system and desktop processes. An app still groups its own workers, and launcher totals exclude promoted rows. Hover over a promoted program's name to see its real parent's name and PID.
+
 ## Who owns the timers
 
 Each actor owns its own, through `IWithTimers`. There is no central clock.

@@ -83,6 +83,41 @@ public sealed partial class DashboardWindowSpecs
     }
 
     [AvaloniaFact]
+    public void Program_tooltip_shows_the_real_parent_of_a_promoted_row()
+    {
+        TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
+        var window = Open();
+        try
+        {
+            var table = Find<ProcessTable>(window, "ProcessPanel");
+            var rows = Find<ListBox>(table, "Rows");
+            var toggle = Find<ToggleButton>(table, "TreeToggle");
+            toggle.IsChecked = true;
+            var frame = TreeFrame();
+            var browser = frame.Processes[1] with { ParentPid = 2140 };
+            var launcher = new ProcessUsage(2140, DateTimeOffset.UnixEpoch, "gnome-shell", "dev", null, null, null, null, null);
+            var processes = frame.Processes.SetItem(1, browser).Add(2140, launcher);
+            window.Apply(frame with { Processes = processes });
+            using var tree = window.CaptureRenderedFrame();
+
+            AssertOrder(table, [5, 1, 2, 3, 4, 2140]);
+            var program = RowControl<TextBlock>(rows, 1, "ProgramCell");
+            Assert.Equal("browser --profile dev\nStarted by gnome-shell (PID 2140)", ToolTip.GetTip(program));
+
+            window.Apply(frame with { Processes = processes.SetItem(1, browser with { CommandLine = null }) });
+            Assert.Equal("Started by gnome-shell (PID 2140)", ToolTip.GetTip(program));
+
+            toggle.IsChecked = false;
+            AssertOrder(table, [3, 2, 4, 5, 1, 2140]);
+            Assert.Null(ToolTip.GetTip(RowControl<TextBlock>(rows, 4, "ProgramCell")));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public void Disclosure_click_moves_hidden_selection_to_parent_and_shows_subtree_totals()
     {
         TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
