@@ -64,6 +64,23 @@
             <StackPanel x:Name="MachineFacts" Grid.Column="1" Orientation="Horizontal"
                         VerticalAlignment="Bottom" Spacing="30">
               <StackPanel><TextBlock Classes="small" Text="Uptime" /><TextBlock x:Name="Uptime" Classes="fact" Text="n/a" /></StackPanel>
+              <StackPanel x:Name="BatteryItem" IsVisible="False" AutomationProperties.Name="Battery">
+                <TextBlock Classes="small" Text="Battery" />
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <Panel Width="20" Height="11" VerticalAlignment="Center">
+                    <Border Width="17" Height="11" HorizontalAlignment="Left" BorderThickness="1"
+                            BorderBrush="#a9bec5" CornerRadius="2" />
+                    <Border Width="2" Height="5" HorizontalAlignment="Right" VerticalAlignment="Center"
+                            Background="#a9bec5" CornerRadius="1" />
+                    <Border x:Name="BatteryFill" Width="0" Height="7" Margin="2,0,0,0"
+                            HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="1" />
+                  </Panel>
+                  <TextBlock x:Name="BatteryPercent" Classes="fact" />
+                  <TextBlock x:Name="BatteryCharging" Text="&#9889;" IsVisible="False" VerticalAlignment="Center"
+                             AutomationProperties.Name="Charging" />
+                  <TextBlock x:Name="BatteryTime" Classes="small" IsVisible="False" VerticalAlignment="Center" />
+                </StackPanel>
+              </StackPanel>
               <StackPanel><TextBlock Classes="small" Text="Processes" /><TextBlock x:Name="ProcessTotal" Classes="fact" Text="n/a" /></StackPanel>
               <StackPanel><TextBlock Classes="small" Text="Threads" /><TextBlock x:Name="ThreadTotal" Classes="fact" Text="n/a" /></StackPanel>
             </StackPanel>
@@ -73,6 +90,7 @@
             <Grid x:Name="CpuHeading" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,8" ColumnSpacing="8">
               <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <TextBlock x:Name="CpuModel" Classes="heading ellipsis" AutomationProperties.Name="CPU model" />
+                <TextBlock x:Name="CpuShape" Classes="small" VerticalAlignment="Center" />
                 <TextBlock x:Name="CpuClock" Text="n/a" VerticalAlignment="Center" Classes="secondary"
                            AutomationProperties.Name="CPU clock speed" />
                 <TextBlock x:Name="CpuTemperature" Text="Temp n/a" VerticalAlignment="Center" Classes="secondary" />

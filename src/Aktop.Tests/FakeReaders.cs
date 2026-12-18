@@ -3,10 +3,11 @@ using Aktop.Readers;
 
 namespace Aktop.Tests;
 
-internal sealed class FakeReaders : IPlatformReader, ICpuReader, IMemoryReader, INetworkReader, IVolumeReader, IProcessReader
+internal sealed class FakeReaders : IPlatformReader, ICpuReader, IMemoryReader, INetworkReader, IVolumeReader, IProcessReader, IBatteryReader
 {
     public static readonly DateTimeOffset Start = DateTimeOffset.UnixEpoch;
 
+    public volatile Func<BatteryReadResult> Battery = () => NoBattery.Instance;
     public volatile Func<CpuCounters> Cpu = () => new(default, []);
     public volatile Func<NetworkCounters> Network = () => new(default, []);
     public volatile Func<ImmutableArray<string>> VolumeList = () => [];
@@ -20,11 +21,12 @@ internal sealed class FakeReaders : IPlatformReader, ICpuReader, IMemoryReader, 
         get
         {
             var unavailable = new UnavailableReaders();
-            return new(this, this, this, this, this, this, unavailable, unavailable, unavailable);
+            return new(this, this, this, this, this, this, unavailable, unavailable, unavailable, this);
         }
     }
 
     PlatformInfo IPlatformReader.Read() => new("Test OS", "1.0", "X64", "Test CPU", 4, Start);
+    public BatteryReadResult ReadBattery() => Battery();
     CpuCounters ICpuReader.Read() => Cpu();
     NetworkCounters INetworkReader.Read() => Network();
     MemoryReading IMemoryReader.Read() => new(null, null, null, null);

@@ -17,6 +17,8 @@ internal sealed class MacOSPlatformReader : IPlatformReader
             MacOSNative.ReadValue<int>("hw.logicalcpu") ?? Environment.ProcessorCount,
             MacOSNative.ReadValue<MacOSTimeval>("kern.boottime")?.ToDateTime())
         {
+            CpuShape = ReadCpuShape(),
+            BatteryLimit = "Battery shows n/a when IOKit cannot supply complete internal battery information.",
             Limits =
             [
                 "CPU, memory, threads and disk I/O of other users' processes show n/a without root.",
@@ -28,6 +30,17 @@ internal sealed class MacOSPlatformReader : IPlatformReader
                 "Network use per process needs extra rights, so aktop leaves it out."
             ]
         };
+    }
+
+    private static CpuShape ReadCpuShape()
+    {
+        var physical = MacOSNative.ReadValue<int>("hw.physicalcpu");
+        if (MacOSNative.ReadValue<int>("hw.nperflevels") == 2 &&
+            MacOSNative.ReadValue<int>("hw.perflevel0.physicalcpu") is > 0 and var performance &&
+            MacOSNative.ReadValue<int>("hw.perflevel1.physicalcpu") is > 0 and var efficiency &&
+            physical == performance + efficiency)
+            return new(physical, performance, efficiency);
+        return new(physical);
     }
 }
 

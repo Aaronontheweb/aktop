@@ -10,6 +10,11 @@ internal static class ExampleFrame
     private const ulong Gb = 1_000_000_000;
     private const ulong Mb = 1_000_000;
 
+    public static DashboardFrame CreateWithBattery() => Create() with
+    {
+        Battery = new BatteryReading(82, BatteryState.Discharging, false, TimeSpan.FromMinutes(134))
+    };
+
     public static DashboardFrame Create(int coreCount = 12)
     {
         var random = new Random(11);

@@ -16,6 +16,23 @@ public sealed class DashboardStateSpecs
     private static ProcessUsage Process(int pid) => new(pid, null, $"p{pid}", null, null, null, null, null, null);
 
     [Fact]
+    public void Battery_frames_keep_the_latest_result_and_preserve_previous_snapshots()
+    {
+        var initial = DashboardState.Empty.TakeFrame(0).Frame;
+        var reading = new BatteryReading(82, BatteryState.Discharging, false, TimeSpan.FromMinutes(134));
+        var state = DashboardState.Empty.Record(new BatterySample(reading), 1);
+        Assert.True(state.Changed);
+        var (drawn, frame) = state.TakeFrame(1);
+        var unavailable = drawn.Record(new BatterySample(Unavailable.Instance), 2).TakeFrame(2).Frame;
+        var removed = drawn.Record(new BatterySample(NoBattery.Instance), 3).TakeFrame(3).Frame;
+
+        Assert.Equal((BatteryReadResult)NoBattery.Instance, initial.Battery);
+        Assert.Equal((BatteryReadResult)reading, frame.Battery);
+        Assert.Equal((BatteryReadResult)Unavailable.Instance, unavailable.Battery);
+        Assert.Equal((BatteryReadResult)NoBattery.Instance, removed.Battery);
+    }
+
+    [Fact]
     public void A_reading_marks_the_state_changed_and_taking_a_frame_clears_it()
     {
         var state = DashboardState.Empty.Record(Memory(10), At(1));

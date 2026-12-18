@@ -17,8 +17,8 @@ internal sealed class LinuxCpuClockReader : ICpuClockReader
 
 internal static class LinuxCpuFiles
 {
-    public static IEnumerable<string> CpuDirectories() =>
-        Entries("/sys/devices/system/cpu", "cpu*", directories: true)
+    public static IEnumerable<string> CpuDirectories(string directory = "/sys/devices/system/cpu") =>
+        Entries(directory, "cpu*", directories: true)
             .Where(path => int.TryParse(Path.GetFileName(path).AsSpan(3), NumberStyles.None, CultureInfo.InvariantCulture, out _));
 
     public static string[] Entries(string directory, string pattern, bool directories = false)

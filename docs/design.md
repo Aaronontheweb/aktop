@@ -12,6 +12,7 @@ If one OS call returns every item, that is one actor and the items are rows in i
 |---|---|---|
 | CPU | 1 | One call returns every core. Per-core actors would split one reading into N messages. |
 | CPU clock, load average, temperatures | 1 each | They use independent OS calls and can fail separately. |
+| Battery | 1 | Power status can be read and can fail on its own. |
 | Memory | 1 | One call. |
 | Network | 1 | One call returns the table of interfaces. |
 | Disks | 1 scanner, 1 per volume | Each volume is queried by itself. A stuck or ejected drive should hold up only its own actor. |
@@ -30,6 +31,7 @@ flowchart TD
   samplers --> clock["CPU clock"]
   samplers --> load["load average"]
   samplers --> temperature["CPU temperatures"]
+  samplers --> battery
   samplers --> memory
   samplers --> network
   samplers --> disks
@@ -53,6 +55,7 @@ Each actor owns its own, through `IWithTimers`. There is no central clock.
 | Actor | Its timer drives | Proposed interval |
 |---|---|---|
 | CPU, CPU clock, load average, temperatures, memory, network | its own read | 1 s |
+| Battery | its own read | 10 s with a battery or unavailable data, 60 s after an absent reading |
 | Each volume | its own read | 2 s |
 | Each process | its own read | 2 s, first tick at a random offset |
 | Disk scanner | listing volumes | 5 s |
@@ -100,7 +103,7 @@ Each behaviour is one exhaustive switch over the closed `DashboardMessage` hiera
 
 ## What the window shows
 
-The computer: platform (OS and version, architecture, CPU model), uptime, CPU, memory, network, disks and processes. One footer line covers the app itself: AOT or JIT build, startup time and memory use.
+The computer: platform (OS and version, architecture, CPU model and core counts), uptime, battery when present, CPU, memory, network, disks and processes. One footer line covers the app itself: AOT or JIT build, startup time and memory use.
 
 | Area | Shown |
 |---|---|
@@ -123,6 +126,8 @@ The actor table holds on all three, going by the docs. None of these calls has b
 | Source | Linux | Windows | macOS |
 |---|---|---|---|
 | CPU | `/proc/stat` | `NtQuerySystemInformationEx`, once per processor group | `host_processor_info` |
+| CPU shape | sysfs topology and hybrid CPU masks, then `/proc/cpuinfo` | `GetLogicalProcessorInformationEx` | `hw.physicalcpu` and performance-level sysctls |
+| Battery | sysfs `power_supply` | `GetSystemPowerStatus` | IOKit power sources |
 | CPU clock | `scaling_cur_freq`, then `/proc/cpuinfo` | `CallNtPowerInformation` | `hw.cpufrequency` on Intel |
 | Load average | `getloadavg` | unavailable | `getloadavg` |
 | CPU temperatures | `hwmon` | unavailable | unavailable |

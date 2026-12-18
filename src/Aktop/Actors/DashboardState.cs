@@ -16,6 +16,7 @@ internal sealed record DashboardFrame
     public double? CpuMegahertz { get; init; }
     public LoadAverage? LoadAverage { get; init; }
     public CpuTemperatures Temperatures { get; init; } = CpuTemperatures.Unavailable;
+    public BatteryReadResult Battery { get; init; } = NoBattery.Instance;
     public MemoryReading? Memory { get; init; }
     public NetworkUsage? Network { get; init; }
     public ImmutableSortedDictionary<string, VolumeUsage> Volumes { get; init; } =
@@ -52,6 +53,7 @@ internal sealed record DashboardState
         CpuClockSample clock => Update(Data with { CpuMegahertz = clock.Megahertz }),
         LoadAverageSample load => Update(Data with { LoadAverage = load.Reading }),
         CpuTemperatureSample temperature => Update(Data with { Temperatures = temperature.Reading }),
+        BatterySample battery => Update(Data with { Battery = battery.Reading }),
         MemorySample memory => Update(Data with
         {
             Memory = memory.Reading, MemoryHistory = Trim(Data.MemoryHistory, now, static p => p.Timestamp).Add(new(now, memory.Reading.UsedBytes))
