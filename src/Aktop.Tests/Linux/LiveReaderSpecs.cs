@@ -1,10 +1,29 @@
 using Aktop.Readers;
+using Aktop.Readers.Linux;
 using Xunit;
 
 namespace Aktop.Tests.Linux;
 
 public sealed class LiveReaderSpecs
 {
+    [LinuxFact]
+    public void Process_file_reads_preserve_utf8_across_buffer_boundaries()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            foreach (var text in new[] { "", "worker café", new string('a', 4095) + "é" + new string('b', 4096) })
+            {
+                File.WriteAllText(path, text);
+                Assert.Equal((text, false), LinuxFiles.ReadProcessFile(path));
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [LinuxFact]
     public void Current_process_has_an_identity_and_resident_memory()
     {

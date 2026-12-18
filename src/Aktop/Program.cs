@@ -12,6 +12,9 @@ internal static class Program
             return Check.Run();
 
         var startedAt = Stopwatch.GetTimestamp();
-        return AppBuilder.Configure(() => new App(startedAt)).UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+        return AppBuilder.Configure(() => new App(startedAt))
+            .With(new X11PlatformOptions { UseRetainedFramebuffer = true })
+            .UsePlatformDetect()
+            .StartWithClassicDesktopLifetime(args);
     }
 }

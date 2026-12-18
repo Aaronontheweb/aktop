@@ -79,7 +79,11 @@ internal sealed partial class App(long startedAt) : Application
                 }
 
                 window.PropertyChanged += OnWindowStateChanged;
-                void OnRefreshChanged(SetRefreshInterval change) => samplers.Tell(change);
+                void OnRefreshChanged(SetRefreshInterval change)
+                {
+                    samplers.Tell(change);
+                    dashboard.Tell(new RefreshChanged(change), windowActor);
+                }
                 window.RefreshChanged += OnRefreshChanged;
                 OnRefreshChanged(window.Refresh);
                 try

@@ -12,7 +12,7 @@ internal sealed record PollingOptions
     public TimeSpan Process { get; init; } = TimeSpan.FromSeconds(2);
     public TimeSpan ScanVolumes { get; init; } = TimeSpan.FromSeconds(5);
     public TimeSpan ScanProcesses { get; init; } = TimeSpan.FromSeconds(2);
-    public TimeSpan Frame { get; init; } = TimeSpan.FromMilliseconds(100);
+    public TimeSpan Frame { get; init; } = TimeSpan.FromSeconds(1);
 }
 
 internal sealed record SetRefreshInterval(TimeSpan Interval)

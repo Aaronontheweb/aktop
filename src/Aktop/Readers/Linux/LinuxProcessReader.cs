@@ -37,18 +37,12 @@ internal sealed partial class LinuxProcessReader : IProcessReader
     public ProcessReadResult ReadProcess(int pid)
     {
         var path = "/proc/" + pid.ToString(CultureInfo.InvariantCulture);
-        string? stat;
-        try
-        {
-            stat = LinuxFiles.ReadUnlessDenied(path + "/stat");
-        }
-        catch (IOException error) when (LinuxFiles.IsMissing(error))
-        {
+        var (stat, missing) = LinuxFiles.ReadProcessFile(path + "/stat");
+        if (missing)
             return Gone.Instance;
-        }
 
-        var status = LinuxFiles.ReadOptional(path + "/status");
-        var io = LinuxFiles.ReadOptional(path + "/io");
+        var (status, _) = LinuxFiles.ReadProcessFile(path + "/status");
+        var (io, _) = LinuxFiles.ReadProcessFile(path + "/io");
         if ((status is null || io is null) && !Directory.Exists(path))
             return Gone.Instance;
 
