@@ -5,8 +5,6 @@ using System.Runtime.InteropServices;
 using Aktop.Actors;
 using Aktop.Readers;
 using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -15,7 +13,7 @@ namespace Aktop;
 
 internal enum CoreView { Graphs, HeatMap, Folded }
 
-internal sealed class CoreHistoryGraph : Control
+internal sealed class CoreHistoryGraph : HoverGraph
 {
     private const int Columns = 120;
     internal const int Gutter = 48;
@@ -24,11 +22,8 @@ internal sealed class CoreHistoryGraph : Control
     private static readonly IBrush Panel = HistoryGraph.Brush("#10232b");
     private static readonly IBrush Secondary = HistoryGraph.Brush("#a9bec5");
     private static readonly IBrush Dim = HistoryGraph.Brush("#56737e");
-    private static readonly IBrush Ink = HistoryGraph.Brush("#edf4f4");
     private static readonly int MissingPixel = Pixel(Color.Parse("#10232b"));
-    private static readonly IBrush Dark = HistoryGraph.Brush("#0b1a20");
-    private static readonly Pen Crosshair = new(HistoryGraph.Brush("#edf4f4", .65));
-    private static readonly IBrush Highlight = HistoryGraph.Brush("#edf4f4", .13);
+    private static readonly IBrush LaneSwatch = HistoryGraph.Brush("#e8663f");
     private static readonly Typeface Font = new(MainWindow.Archivo);
     private static readonly Color[] Ramp = BuildRamp();
     private static readonly IBrush[] Heat = Ramp.Select(color => new SolidColorBrush(color)).ToArray();
@@ -45,7 +40,6 @@ internal sealed class CoreHistoryGraph : Control
     private CoreRow[] _rows = [];
     private double[,] _samples = new double[0, 0];
     private WriteableBitmap? _bitmap;
-    private Point? _hover;
     private long _now;
     private IBrush? _laneFill;
     private int _rowHeight;
@@ -73,6 +67,10 @@ internal sealed class CoreHistoryGraph : Control
         {
             _budget = budget;
             Rebuild();
+        }
+        else
+        {
+            RefreshHover();
         }
         InvalidateVisual();
     }
@@ -140,6 +138,7 @@ internal sealed class CoreHistoryGraph : Control
         _rows = [.. coreRows];
         Height = Math.Max(0, y - 6);
         BuildSamples();
+        RefreshHover();
         InvalidateVisual();
     }
 
@@ -183,13 +182,14 @@ internal sealed class CoreHistoryGraph : Control
         }
     }
 
-    public override void Render(DrawingContext context)
+    private Rect Plot => new(Gutter, 0, Math.Max(0, Bounds.Width - Gutter - _nowWidth), Height);
+
+    protected override void DrawHistory(DrawingContext context)
     {
-        var width = Bounds.Width - Gutter - _nowWidth;
-        if (width <= 0 || _rows.Length == 0)
+        var field = Plot;
+        if (field.Width <= 0 || _rows.Length == 0)
             return;
 
-        var field = new Rect(Gutter, 0, width, Height);
         var nowX = field.Right + Gap;
         var graphs = Mode == CoreView.Graphs;
         context.DrawRectangle(Brushes.Transparent, null, field);
@@ -228,9 +228,6 @@ internal sealed class CoreHistoryGraph : Control
             if (temperatureWidth > 0 && (labelEveryCore || i % labelStep == 0))
                 DrawLabel(context, TemperatureLabel(i), Bounds.Width, row.Y + h / 2d, Secondary, labelSize);
         }
-
-        if (_hover is { } pointer && pointer.Y >= 0 && pointer.Y < Height && pointer.X >= field.X)
-            DrawHover(context, pointer, field);
     }
 
     private void DrawLane(DrawingContext context, int i, Rect field, int y, int h)
@@ -283,52 +280,42 @@ internal sealed class CoreHistoryGraph : Control
         base.OnDetachedFromVisualTree(e);
     }
 
-    protected override void OnPointerMoved(PointerEventArgs e)
+    protected override HoverSample? FindSample(Point pointer, TimeSpan? age)
     {
-        _hover = e.GetPosition(this);
-        InvalidateVisual();
-        base.OnPointerMoved(e);
-    }
+        var plot = Plot;
+        if (plot.Width < 1 || _rows.Length == 0 || !plot.Contains(pointer))
+            return null;
 
-    protected override void OnPointerExited(PointerEventArgs e)
-    {
-        _hover = null;
-        InvalidateVisual();
-        base.OnPointerExited(e);
-    }
-
-    private void DrawHover(DrawingContext context, Point pointer, Rect field)
-    {
         var rowIndex = 0;
         while (rowIndex + 1 < _rows.Length && _rows[rowIndex + 1].Y <= pointer.Y)
             rowIndex++;
         var row = _rows[rowIndex];
-        var column = (int)Math.Round(Math.Clamp((pointer.X - field.X) / field.Width, 0, 1) * (Columns - 1));
-        var seconds = (Columns - 1 - column) / 2d;
-        var value = _samples[rowIndex, column];
-        var total = AtAge(seconds)?.TotalPercent;
-        var name = row.Count == 1 ? $"Core {_cores[row.Start].Id}" : $"Cores {_cores[row.Start].Id} to {_cores[row.Start + row.Count - 1].Id}";
-        var when = seconds < 1 ? "now" : $"{seconds:F0} s ago";
-        var percent = pointer.X > field.Right ? Current(row) : value == 0 ? null : value - 1;
-        var label = Format($"{name}, {Display.Percent(percent)}  ·  All cores {Display.Percent(total)}, {when}  ·  Temp {TemperatureLabel(rowIndex)}", Dark);
-        var x = Math.Max(field.X, Math.Min(pointer.X + 8, field.Right - label.Width - 16));
-        var y = pointer.Y < field.Height / 2 ? row.Y + _rowHeight + 8 : row.Y - label.Height - 12;
-        context.DrawRectangle(Highlight, null, new Rect(field.X, row.Y, field.Width, _rowHeight));
-        if (field.Contains(pointer))
-            context.DrawLine(Crosshair, new Point(pointer.X, 0), new Point(pointer.X, field.Height));
-        context.DrawRectangle(Ink, null, new Rect(x, y, label.Width + 16, label.Height + 8), 3, 3);
-        context.DrawText(label, new Point(x + 8, y + 4));
-    }
+        if (pointer.Y >= row.Y + _rowHeight)
+            return null;
 
-    private CpuUsage? AtAge(double seconds)
-    {
-        var time = _now - (long)(seconds * Stopwatch.Frequency);
-        for (var i = _history.Length - 1; i >= 0; i--)
+        var name = row.Count == 1 ? $"Core {DisplayId(row.Start)}" :
+            $"Cores {DisplayId(row.Start)} to {DisplayId(row.Start + row.Count - 1)}";
+        if (Mode == CoreView.Graphs)
         {
-            if (_history[i].Timestamp <= time)
-                return _history[i].Usage;
+            var target = age ?? AgeAt(pointer, plot);
+            var index = Nearest(_history, static p => p.Timestamp, _now, target);
+            var time = index >= 0 ? Stopwatch.GetElapsedTime(_history[index].Timestamp, _now) : target;
+            var percent = index >= 0
+                ? _history[index].Usage.Cores.FirstOrDefault(core => core.Id == _cores[row.Start].Id).Percent
+                : null;
+            var x = plot.Left + plot.Width * (1 - time / DashboardState.HistoryLength);
+            return new(plot, x, time, [new(name, Display.Percent(percent), LaneSwatch)]);
         }
-        return null;
+
+        // The bitmap stretches each column into a cell, so select the cell containing the pointer.
+        var column = age is { } offset ? Columns - 1 - (int)Math.Round(offset.TotalSeconds * 2) :
+            (int)((pointer.X - plot.Left) * Columns / plot.Width);
+        column = Math.Clamp(column, 0, Columns - 1);
+        var value = _samples[rowIndex, column];
+        var cellTime = TimeSpan.FromSeconds((Columns - 1 - column) / 2d);
+        var midpoint = plot.Left + plot.Width * (column + .5) / Columns;
+        return new(plot, midpoint, cellTime,
+            [new(name, Display.Percent(value == 0 ? null : value - 1), value == 0 ? Panel : Heat[HeatIndex(value - 1)])]);
     }
 
     private double? Current(CoreRow row)

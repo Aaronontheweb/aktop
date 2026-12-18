@@ -97,12 +97,7 @@ internal sealed partial class MainWindow : Window, IDashboardView
             CoreMode.Text = Cores.FoldText;
             var cores = frame.Cpu?.Cores ?? [];
             HotCores.Text = cores.IsEmpty ? "" : $"{cores.Count(core => core.Percent > 90)} of {cores.Length} above 90%";
-            CpuGraph.SetHistory(frame.Timestamp,
-                frame.CpuHistory.Select(p => new HistoryPoint(p.Timestamp,
-                    p.Usage is { UserPercent: { } user, SystemPercent: { } system } ? user + system : null)).ToArray(),
-                frame.CpuHistory.Select(p => new HistoryPoint(p.Timestamp,
-                    p.Usage.SystemPercent.HasValue ? p.Usage.UserPercent ?? p.Usage.TotalPercent : p.Usage.TotalPercent)).ToArray(),
-                100);
+            CpuGraph.SetCpuHistory(frame.Timestamp, frame.CpuHistory);
         }
 
         if (_previous is null || _previous.Memory != frame.Memory || _previous.MemoryHistory != frame.MemoryHistory)
@@ -140,7 +135,6 @@ internal sealed partial class MainWindow : Window, IDashboardView
             Interfaces.ItemsSource = frame.Network?.Interfaces.Select(row => new InterfaceRow(
                 row.IsLoopback ? $"{row.Id} (loopback)" : row.Id, Display.RateNumber(row.ReceivedPerSecond, _networkScale),
                 Display.RateNumber(row.SentPerSecond, _networkScale), Display.Count(row.Errors), Display.Count(row.Drops))).ToArray();
-            ToolTip.SetTip(NetworkGraph, $"In {Display.Rate(frame.Network?.ReceivedPerSecond)}  ·  Out {Display.Rate(frame.Network?.SentPerSecond)}");
         }
 
         if (_previous is null || _previous.DiskHistory != frame.DiskHistory)

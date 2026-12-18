@@ -10,11 +10,11 @@ internal static class ExampleFrame
     private const ulong Gb = 1_000_000_000;
     private const ulong Mb = 1_000_000;
 
-    public static DashboardFrame Create()
+    public static DashboardFrame Create(int coreCount = 12)
     {
         var random = new Random(11);
         var state = DashboardState.Empty;
-        var coreUse = new double[12];
+        var coreUse = new double[coreCount];
         string[] names = ["dotnet", "rider", "firefox", "postgres", "gnome-shell", "code", "dockerd",
             "slack", "node", "containerd", "pipewire", "Xwayland", "redis-server", "nginx"];
         for (var second = 0; second <= 60; second++)
