@@ -40,6 +40,7 @@ jobs:
           rid: ${{matrix.rid}}
 
       - name: "Archive"
+        if: runner.os != 'macOS'
         shell: pwsh
         run: |
           $name = "aktop-${{github.ref_name}}-${{matrix.rid}}" -replace '/', '-'
@@ -54,10 +55,31 @@ jobs:
             Copy-Item scripts/install.sh, scripts/uninstall.sh "$payload/"
             chmod +x "$payload/install.sh" "$payload/uninstall.sh"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            New-Item -ItemType Directory -Force "$payload/assets/icon" | Out-Null
+            Copy-Item assets/icon/aktop.svg "$payload/assets/icon/"
+            Copy-Item assets/icon/png "$payload/assets/icon/" -Recurse
             # tar keeps the executable bit, which a zip made here would lose.
             tar -czf "dist/$name.tar.gz" -C $payload .
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+
+      - name: "Archive the macOS app bundle"
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          BUNDLE_DIR: ${{ steps.publish.outputs.bundle-directory }}
+          BUNDLE_VERSION: ${{ steps.publish.outputs.bundle-version }}
+          RID: ${{ matrix.rid }}
+        run: |
+          version=$BUNDLE_VERSION
+          if [[ $GITHUB_REF_TYPE == tag ]]; then version=${GITHUB_REF_NAME//\//-}; fi
+          name="aktop-$version-$RID"
+          payload="out/$name"
+          mkdir -p "$payload/docs" dist
+          ditto "$BUNDLE_DIR/aktop.app" "$payload/aktop.app"
+          install -m 755 scripts/install.sh scripts/uninstall.sh "$payload/"
+          install -m 644 docs/full-access.md "$payload/docs/"
+          ditto -c -k --keepParent "$payload" "dist/$name.zip"
 
       - name: "Upload archive"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -18,6 +18,12 @@ git clone https://github.com/Aaronontheweb/aktop.git && cd aktop && dotnet run -
 
 You need the .NET SDK version in [`global.json`](global.json). aktop needs no admin rights and no config.
 
+## Download a release
+
+Choose the archive for your platform from [GitHub Releases](https://github.com/Aaronontheweb/aktop/releases). On Windows, extract the `win-x64` zip and run `aktop.exe`. On Linux, extract the `linux-x64` tarball and run `./aktop`.
+
+On macOS 15 or later, download the `osx-arm64` zip for Apple silicon or the `osx-x64` zip for an Intel Mac. Extract it and open `aktop.app` in Finder. The app is ad-hoc signed. If macOS blocks a quarantined download and you trust the release, run `xattr -dr com.apple.quarantine aktop.app` from the extracted folder, then open the app. To install it in Applications with Terminal commands, follow the [full-access guide](docs/full-access.md).
+
 ## See everything (optional)
 
 Run `aktop --check` to see which sources aktop can read and which process counters show `n/a`. See the [full-access guide](docs/full-access.md) for the installers, the permissions each OS needs, and how to remove them.
@@ -38,6 +44,16 @@ Use one of these runtime identifiers (`<rid>`):
 - `osx-x64`
 
 Native AOT does not cross-compile between operating systems, so build each binary on the OS it targets. CI publishes all four on every pull request, on a runner for that OS, and checks that each binary starts.
+
+To build and open the bundle from a macOS checkout, use `osx-arm64` or `osx-x64` for your Mac.
+
+```shell
+dotnet publish src/Aktop -c Release -r <rid> -p:PublishAot=true -o out/publish
+scripts/make-app-bundle.sh out/publish out 0.1.0
+open out/aktop.app
+```
+
+Regenerate the platform icons after editing the artwork in `assets/icon/` by running `scripts/build-icons.py` with `rsvg-convert` and Python Pillow installed.
 
 ## How the actors are organized
 

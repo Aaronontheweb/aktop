@@ -95,6 +95,7 @@ jobs:
           global-json-file: "./global.json"
 
       - name: "Publish Native AOT and check it starts"
+        id: publish
         uses: ./.github/actions/publish-aot
         with:
           rid: ${{matrix.rid}}
@@ -125,7 +126,12 @@ jobs:
           grep -Fx 'Secure execution: yes' secure-env.txt
           grep -Fx 'Native graphics libraries: read' installed.txt
           test "$(stat -c '%u:%g:%a' /opt/aktop/aktop)" = "0:$(id -g):750"
-          test -f /usr/local/share/applications/aktop.desktop
+          grep -Fx 'Icon=aktop' /usr/local/share/applications/aktop.desktop
+          hicolor=/usr/local/share/icons/hicolor
+          for size in 16 32 48 64 128 256 512; do
+            cmp "assets/icon/png/aktop-$size.png" "$hicolor/${size}x${size}/apps/aktop.png"
+          done
+          cmp assets/icon/aktop.svg "$hicolor/scalable/apps/aktop.svg"
           # The installed copy, run as the runner user, must see more than the standard run.
           diff <(grep '^Process owner comparison: ' standard.txt) <(grep '^Process owner comparison: ' root.txt)
           before=$(sed -n 's/^Other-user disk I\/O n\/a: //p' standard.txt)
@@ -137,14 +143,27 @@ jobs:
           test ! -L /usr/local/bin/aktop
           test ! -e /usr/local/bin/aktop
           test ! -e /usr/local/share/applications/aktop.desktop
+          for size in 16 32 48 64 128 256 512; do
+            test ! -e "$hicolor/${size}x${size}/apps/aktop.png"
+          done
+          test ! -e "$hicolor/scalable/apps/aktop.svg"
 
       - name: "Check macOS installation and full access"
         if: runner.os == 'macOS'
         shell: bash
         run: |
           trap 'sudo scripts/uninstall.sh' EXIT
-          out/${{matrix.rid}}/aktop --check > standard.txt
-          sudo scripts/install.sh --publish-dir out/${{matrix.rid}}
+          bundle_dir='${{ steps.publish.outputs.bundle-directory }}'
+          "$bundle_dir/aktop.app/Contents/MacOS/aktop" --check > standard.txt
+          xattr -w com.apple.quarantine '0081;00000000;aktop-ci;' "$bundle_dir/aktop.app"
+          sudo scripts/install.sh --publish-dir "$bundle_dir"
+          test "$(readlink /usr/local/bin/aktop)" = /Applications/aktop.app/Contents/MacOS/aktop
+          codesign --verify --deep --strict /Applications/aktop.app
+          if xattr -r /Applications/aktop.app | grep -F 'com.apple.quarantine' >/dev/null; then
+            echo "The installed bundle still has a quarantine attribute."
+            exit 1
+          fi
+          /usr/local/bin/aktop --check >/dev/null
           /usr/local/bin/aktop-admin --check > installed.txt
           {
             for report in standard installed; do
@@ -163,7 +182,7 @@ jobs:
           done
           sudo scripts/uninstall.sh
           trap - EXIT
-          test ! -e /usr/local/lib/aktop
+          test ! -e /Applications/aktop.app
           test ! -L /usr/local/bin/aktop
           test ! -e /usr/local/bin/aktop
           test ! -e /usr/local/bin/aktop-admin

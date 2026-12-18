@@ -9,6 +9,7 @@
     <!-- LibraryImport generates the native call stubs for the OS readers, and those need unsafe code. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <ApplicationIcon>../../assets/icon/aktop.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Akka.Hosting" />
@@ -19,5 +20,6 @@
     <RuntimeHostConfigurationOption Include="Akka.DynamicTypeLoading" Value="false" Trim="true" />
     <InternalsVisibleTo Include="Aktop.Tests" />
     <AvaloniaResource Include="Fonts/*.ttf" />
+    <AvaloniaResource Include="../../assets/icon/png/aktop-256.png" Link="Assets/aktop-256.png" />
   </ItemGroup>
 </Project>
