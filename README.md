@@ -96,20 +96,22 @@ The script publishes three builds for the host architecture. The framework-depen
 
 The script saves the table at `artifacts/measure/<rid>/<run>/results.md`.
 
+Measured in December 2026. `linux-x64` ran on a quiet KVM VM (8 vCPUs, software rendering, Xvfb) watching about 340 processes. The other targets ran on GitHub's shared runners. "First data frame" includes waiting for the CPU sampler's second reading, so about 2 s is the floor for every build. The window itself appears in about 0.3 s.
+
 | Target | Build | Publish (MiB) | Without native graphics libraries (MiB) | First data frame (ms) | Working set at first frame (MiB) | Working set at 30 s (MiB) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| linux-x64 | JIT, framework-dependent | | | | | |
-| linux-x64 | JIT, self-contained | | | | | |
-| linux-x64 | Native AOT | | | | | |
-| win-x64 | JIT, framework-dependent | | | | | |
-| win-x64 | JIT, self-contained | | | | | |
-| win-x64 | Native AOT | | | | | |
-| osx-arm64 | JIT, framework-dependent | | | | | |
-| osx-arm64 | JIT, self-contained | | | | | |
-| osx-arm64 | Native AOT | | | | | |
-| osx-x64 | JIT, framework-dependent | | | | | |
-| osx-x64 | JIT, self-contained | | | | | |
-| osx-x64 | Native AOT | | | | | |
+| linux-x64 | JIT, framework-dependent | 29.4 | 16.1 | 3,446 | 211 | 237 |
+| linux-x64 | JIT, self-contained | 109.7 | 96.3 | 3,466 | 212 | 238 |
+| linux-x64 | Native AOT | 39.1 | 25.8 | 2,263 | 151 | 165 |
+| win-x64 | JIT, framework-dependent | 35.1 | 17.2 | 3,757 | 155 | 197 |
+| win-x64 | JIT, self-contained | 118.2 | 100.2 | 3,833 | 156 | 198 |
+| win-x64 | Native AOT | 43.0 | 25.0 | 2,282 | 96 | 141 |
+| osx-arm64 | JIT, framework-dependent | 35.4 | 16.1 | 3,063 | 193 | 222 |
+| osx-arm64 | JIT, self-contained | 120.9 | 101.6 | 3,458 | 194 | 222 |
+| osx-arm64 | Native AOT | 40.2 | 20.9 | 2,932 | 127 | 139 |
+| osx-x64 | JIT, framework-dependent | 35.4 | 16.1 | 3,651 | 118 | 136 |
+| osx-x64 | JIT, self-contained | 114.7 | 95.4 | 4,326 | 118 | 137 |
+| osx-x64 | Native AOT | 41.6 | 22.3 | 2,118 | 73 | 90 |
 
 ## How the actors are organized
 
