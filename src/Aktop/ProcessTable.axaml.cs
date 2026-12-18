@@ -341,9 +341,20 @@ internal sealed class ProcessSlot(ProcessProfile profile, int logicalCores) : IN
         ? new ProcessKey(process.Pid, process.StartTime)
         : null;
     public ProcessBranch Branch => _branch ??= new();
-    public string? ProgramTip => _branch is { HiddenChildren: > 0 } branch
-        ? $"Values include {branch.HiddenChildren:N0} child {(branch.HiddenChildren == 1 ? "process" : "processes")}.\n{CommandLine}".TrimEnd()
-        : CommandLine;
+    public string? ProgramTip
+    {
+        get
+        {
+            var tip = _branch is { HiddenChildren: > 0 } branch
+                ? $"Values include {branch.HiddenChildren:N0} child {(branch.HiddenChildren == 1 ? "process" : "processes")}.\n{CommandLine}".TrimEnd()
+                : CommandLine;
+            if (_branch?.State.LauncherName is not { } launcher)
+                return tip;
+
+            var startedBy = $"Started by {launcher} (PID {_process?.ParentPid})";
+            return string.IsNullOrEmpty(tip) ? startedBy : $"{tip}\n{startedBy}";
+        }
+    }
     public string Cpu => Display.Percent(Display.MachinePercent(CorePercent, logicalCores), "F1");
     public string CpuTip => $"{Display.MillicoreText(Display.Millicores(CorePercent))} (1000m is one core fully busy)";
     private double? CorePercent => _totals?.CpuPercent ?? _process?.CpuPercent;
@@ -374,7 +385,8 @@ internal sealed class ProcessSlot(ProcessProfile profile, int logicalCores) : IN
 
     public void Set(ProcessTreeRow row, ImmutableArray<double?> history, double peak, bool canToggle)
     {
-        var branch = new ProcessBranchState(row.Depth, row.HasChildren, canToggle, row.IsCollapsed ? row.DescendantCount : 0);
+        var branch = new ProcessBranchState(row.Depth, row.HasChildren, canToggle,
+            row.IsCollapsed ? row.DescendantCount : 0, row.LauncherName);
         var totals = row.IsCollapsed ? row.Totals : (ProcessTotals?)null;
         if (row.IsCollapsed)
             history = default;
@@ -409,7 +421,8 @@ internal sealed class ProcessSlot(ProcessProfile profile, int logicalCores) : IN
     }
 }
 
-internal readonly record struct ProcessBranchState(int? Depth, bool HasChildren, bool CanToggle, int HiddenChildren);
+internal readonly record struct ProcessBranchState(
+    int? Depth, bool HasChildren, bool CanToggle, int HiddenChildren, string? LauncherName);
 
 internal sealed class ProcessBranch : INotifyPropertyChanged
 {

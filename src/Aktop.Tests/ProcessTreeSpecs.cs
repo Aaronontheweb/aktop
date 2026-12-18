@@ -40,6 +40,70 @@ public sealed class ProcessTreeSpecs(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Launcher_chain_promotes_apps_and_totals_only_include_remaining_descendants()
+    {
+        var rows = Build(GnomeFrame());
+
+        Assert.Equal(new (int Pid, int Depth, string? LauncherName)[]
+        {
+            (1, 0, null), (100, 0, "systemd"), (2140, 0, "systemd"),
+            (3000, 0, "gnome-shell"), (3001, 1, null)
+        }, rows.Select(row => (row.Process.Pid, row.Depth, row.LauncherName)));
+        Assert.All(rows[..3], row =>
+        {
+            Assert.False(row.HasChildren);
+            Assert.Equal(0, row.DescendantCount);
+            Assert.Equal(new ProcessTotals(1, null, null, null), row.Totals);
+        });
+        Assert.Equal(1, rows[3].DescendantCount);
+        Assert.Equal(new ProcessTotals(30, 300, 5, 3), rows[3].Totals);
+        Assert.Equal(2140, rows[3].Process.ParentPid);
+    }
+
+    [Theory]
+    [InlineData("init")]
+    [InlineData("GNOME-SHELL")]
+    [InlineData("plasmashell")]
+    [InlineData("xfce4-panel")]
+    [InlineData("cinnamon")]
+    [InlineData("launchd")]
+    [InlineData("explorer.exe")]
+    [InlineData("SERVICES.EXE")]
+    public void Children_of_launchers_become_roots_regardless_of_name_casing(string launcher)
+    {
+        var rows = Build(Frame(Process(10) with { Name = launcher }, Process(11, 10)));
+
+        Assert.Equal(new[] { 0, 0 }, rows.Select(row => row.Depth));
+        Assert.Equal(launcher, rows[1].LauncherName);
+    }
+
+    [Theory]
+    [InlineData("kthreadd")]
+    [InlineData("terminal")]
+    public void Children_of_other_processes_stay_nested(string parent)
+    {
+        var rows = Build(Frame(Process(10) with { Name = parent }, Process(11, 10)));
+
+        Assert.Equal(new[] { 0, 1 }, rows.Select(row => row.Depth));
+        Assert.Null(rows[1].LauncherName);
+    }
+
+    [Fact]
+    public void Search_finds_a_promoted_app_and_opens_its_path_to_matching_workers()
+    {
+        var processes = GnomeFrame();
+        var collapsed = ImmutableHashSet.Create(new ProcessKey(3000, Start));
+        var browser = ProcessTree.Build(processes, ByPid, process => process.Name == "brave", collapsed);
+        Assert.Equal(3000, Assert.Single(browser).Process.Pid);
+
+        var renderer = ProcessTree.Build(processes, ByPid, process => process.Name == "renderer", collapsed);
+        Assert.Equal(new[] { (3000, 0, true), (3001, 1, false) },
+            renderer.Select(row => (row.Process.Pid, row.Depth, row.ShownForContext)));
+        Assert.False(renderer[0].IsCollapsed);
+        Assert.Equal("gnome-shell", renderer[0].LauncherName);
+    }
+
+    [Fact]
     public void Missing_zero_self_and_reused_parents_make_roots()
     {
         var rows = Build(Frame(
@@ -49,6 +113,15 @@ public sealed class ProcessTreeSpecs(ITestOutputHelper output)
 
         Assert.Equal(new[] { (0, 0), (1, 0), (2, 0), (3, 0), (6, 1), (4, 0), (5, 0), (7, 1) },
             rows.Select(row => (row.Process.Pid, row.Depth)));
+    }
+
+    [Fact]
+    public void A_newer_launcher_with_a_reused_pid_is_not_the_real_parent()
+    {
+        var rows = Build(Frame(Process(10) with { Name = "systemd", StartTime = Start.AddSeconds(1) }, Process(11, 10)));
+
+        Assert.Equal(0, rows[1].Depth);
+        Assert.Null(rows[1].LauncherName);
     }
 
     [Fact]
@@ -145,6 +218,13 @@ public sealed class ProcessTreeSpecs(ITestOutputHelper output)
 
     private static ImmutableSortedDictionary<int, ProcessUsage> Frame(params ProcessUsage[] processes) =>
         processes.ToImmutableSortedDictionary(process => process.Pid, process => process);
+
+    private static ImmutableSortedDictionary<int, ProcessUsage> GnomeFrame() => Frame(
+        Process(1) with { Name = "systemd", CpuPercent = 1 },
+        Process(100, 1) with { Name = "systemd", CommandLine = "systemd --user", CpuPercent = 1 },
+        Process(2140, 100) with { Name = "gnome-shell", CpuPercent = 1 },
+        Process(3000, 2140) with { Name = "brave", CpuPercent = 10, MemoryBytes = 100, ReadPerSecond = 5 },
+        Process(3001, 3000) with { Name = "renderer", CpuPercent = 20, MemoryBytes = 200, WrittenPerSecond = 3 });
 
     private static IEnumerable<int> Pids(ImmutableArray<ProcessTreeRow> rows) =>
         rows.Select(row => row.Process.Pid);
