@@ -21,7 +21,7 @@ internal sealed record VolumeUsage(
     double? ReadPerSecond, double? WrittenPerSecond, double? BusyPercent) : SamplerReading;
 internal sealed record ProcessUsage(
     int Pid, DateTimeOffset? StartTime, string? Name, string? Owner, int? ThreadCount, ulong? MemoryBytes,
-    double? CpuPercent, double? ReadPerSecond, double? WrittenPerSecond) : SamplerReading;
+    double? CpuPercent, double? ReadPerSecond, double? WrittenPerSecond, string? CommandLine = null) : SamplerReading;
 
 internal sealed class CpuSampler(ICpuReader reader, IActorRef dashboard, TimeSpan interval) : PollingActor(interval)
 {
@@ -143,8 +143,10 @@ internal sealed class ProcessSampler(
     // A restarted actor learns these again from its next read.
     private DateTimeOffset? _startTime;
     private ProcessCounters? _previous;
+    private bool _readCommandLine;
+    private string? _commandLine;
 
-    protected override bool Read() => reader.ReadProcess(pid) switch
+    protected override bool Read() => reader.ReadProcess(pid, includeCommandLine: !_readCommandLine) switch
     {
         ProcessCounters reading => Report(reading),
         Gone => false
@@ -157,6 +159,11 @@ internal sealed class ProcessSampler(
             return false;
 
         _startTime ??= reading.StartTime;
+        if (!_readCommandLine)
+        {
+            _commandLine = reading.CommandLine;
+            _readCommandLine = true;
+        }
 
         var elapsed = reading.StartTime.HasValue && _previous is { } previous
             ? reading.Timestamp - previous.Timestamp
@@ -165,7 +172,7 @@ internal sealed class ProcessSampler(
             reading.MemoryBytes,
             Rates.TimePercent(reading.CpuTime, _previous?.CpuTime, elapsed),
             Rates.PerSecond(reading.ReadBytes, _previous?.ReadBytes, elapsed),
-            Rates.PerSecond(reading.WrittenBytes, _previous?.WrittenBytes, elapsed)));
+            Rates.PerSecond(reading.WrittenBytes, _previous?.WrittenBytes, elapsed), _commandLine));
 
         // Without a start time the next reading cannot be paired safely with this one.
         _previous = reading.StartTime.HasValue ? reading : null;

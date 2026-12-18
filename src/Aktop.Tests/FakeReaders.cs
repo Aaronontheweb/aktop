@@ -13,6 +13,7 @@ internal sealed class FakeReaders : IPlatformReader, ICpuReader, IMemoryReader, 
     public volatile Func<ImmutableArray<int>> ProcessList = () => [];
     public volatile Func<string, VolumeReadResult> Volume = _ => Gone.Instance;
     public volatile Func<int, ProcessReadResult> Process = _ => Gone.Instance;
+    public volatile Func<int, string?> CommandLine = _ => null;
 
     public ReaderSet All
     {
@@ -30,7 +31,11 @@ internal sealed class FakeReaders : IPlatformReader, ICpuReader, IMemoryReader, 
     public ImmutableArray<string> ListVolumes() => VolumeList();
     public VolumeReadResult ReadVolume(string id) => Volume(id);
     public ImmutableArray<int> ListProcesses() => ProcessList();
-    public ProcessReadResult ReadProcess(int pid) => Process(pid);
+    public ProcessReadResult ReadProcess(int pid, bool includeCommandLine = false) => Process(pid) switch
+    {
+        ProcessCounters reading => includeCommandLine ? reading with { CommandLine = CommandLine(pid) } : reading,
+        Gone gone => gone
+    };
 
     public static ProcessCounters ProcessSample(double seconds, DateTimeOffset? startTime, string? name,
         double? cpuSeconds, ulong? readBytes = null) =>

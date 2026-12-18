@@ -4,8 +4,12 @@ using Xunit;
 
 namespace Aktop.Tests.Linux;
 
-public sealed class LiveReaderSpecs
+public sealed class LiveReaderSpecs(ITestOutputHelper output)
 {
+    [LinuxFact]
+    public void Current_process_command_line_is_readable() =>
+        LiveProcessCommandLine.Check(output, systemPid: 1);
+
     [LinuxFact]
     public void Process_file_reads_preserve_utf8_across_buffer_boundaries()
     {

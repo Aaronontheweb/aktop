@@ -91,6 +91,9 @@ internal sealed partial class MainWindow : Window, IDashboardView
         if (_previous is null || _previous.CpuHistory != frame.CpuHistory || _previous.Cpu != frame.Cpu)
         {
             CpuTotal.Text = Display.Percent(frame.Cpu?.TotalPercent);
+            var capacity = _platform.LogicalCores * 1000d;
+            var used = Display.Millicores(frame.Cpu?.TotalPercent) * _platform.LogicalCores;
+            CpuCapacity.Text = $"{Display.MillicoreText(used)} of {Display.MillicoreText(capacity)}";
             CpuUser.Text = Display.Percent(frame.Cpu?.UserPercent);
             CpuSystem.Text = Display.Percent(frame.Cpu?.SystemPercent);
             Cores.SetHistory(frame);

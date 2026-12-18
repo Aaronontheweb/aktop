@@ -20,6 +20,7 @@ internal sealed class MacOSPlatformReader : IPlatformReader
             Limits =
             [
                 "CPU, memory, threads and disk I/O of other users' processes show n/a without root.",
+                "Command lines of other users' processes need admin rights.",
                 "CPU speed shows n/a on Apple Silicon. Intel Macs report the frequency exposed by sysctl.",
                 "CPU temperatures show n/a because macOS has no public API for them.",
                 "macOS has no disk busy time.",

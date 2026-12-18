@@ -11,6 +11,9 @@ namespace Aktop.Readers.Windows;
 internal sealed partial class WindowsProcessReader : IProcessReader
 {
     private const int SystemProcessInformationClass = 5;
+    private const int ProcessCommandLineInformationClass = 60;
+    private const int StatusBufferTooSmall = unchecked((int)0xC0000023);
+    private const int StatusBufferOverflow = unchecked((int)0x80000005);
     private const int StatusInfoLengthMismatch = unchecked((int)0xC0000004);
     private const int StatusAccessDenied = unchecked((int)0xC0000022);
     private const int StatusPrivilegeNotHeld = unchecked((int)0xC0000061);
@@ -33,7 +36,7 @@ internal sealed partial class WindowsProcessReader : IProcessReader
 
     public ImmutableArray<int> ListProcesses() => GetSnapshot().Processes.Keys.ToImmutableArray();
 
-    public ProcessReadResult ReadProcess(int pid)
+    public ProcessReadResult ReadProcess(int pid, bool includeCommandLine = false)
     {
         var snapshot = GetSnapshot();
         if (!snapshot.Processes.TryGetValue(pid, out var entry))
@@ -42,7 +45,8 @@ internal sealed partial class WindowsProcessReader : IProcessReader
         var info = entry.Info;
         return new ProcessCounters(snapshot.Timestamp, new DateTimeOffset(DateTime.FromFileTimeUtc(info.CreateTime)),
             info.Name, entry.Owner.Value, info.ThreadCount, info.CpuTime, info.WorkingSetSize,
-            info.ReadBytes, info.WrittenBytes);
+            info.ReadBytes, info.WrittenBytes,
+            includeCommandLine ? ReadCommandLine(pid, info.CreateTime) : null);
     }
 
     private Snapshot GetSnapshot()
@@ -100,6 +104,32 @@ internal sealed partial class WindowsProcessReader : IProcessReader
 
             _buffer = new byte[checked((int)Math.Max(bytes, (uint)_buffer.Length) + BufferHeadroom)];
         }
+    }
+
+    private static unsafe string? ReadCommandLine(int pid, long createTime)
+    {
+        using var process = OpenProcess(ProcessQueryLimitedInformation, 0, pid);
+        if (process.IsInvalid ||
+            GetProcessTimes(process, out var creation, out _, out _, out _) == 0 ||
+            creation.Ticks != createTime)
+            return null;
+
+        var status = NtQueryInformationProcess(process, ProcessCommandLineInformationClass, null, 0, out var needed);
+        while ((status is StatusInfoLengthMismatch or StatusBufferTooSmall or StatusBufferOverflow) &&
+               needed >= sizeof(WindowsUnicodeString))
+        {
+            var bytes = new byte[needed];
+            fixed (byte* buffer = bytes)
+            {
+                status = NtQueryInformationProcess(process, ProcessCommandLineInformationClass, buffer, needed, out needed);
+                if (status >= 0 && needed >= sizeof(WindowsUnicodeString) && needed <= bytes.Length)
+                    return ((WindowsUnicodeString*)buffer)->Read(buffer, needed);
+            }
+
+            if (needed <= bytes.Length)
+                break;
+        }
+        return null;
     }
 
     private static string? ReadOwner(int pid, long createTime)
@@ -206,6 +236,10 @@ internal sealed partial class WindowsProcessReader : IProcessReader
     private static unsafe partial int NtQuerySystemInformation(int informationClass, byte* buffer, uint size,
         out uint bytesReturned);
 
+    [LibraryImport("ntdll.dll")]
+    private static unsafe partial int NtQueryInformationProcess(SafeProcessHandle process, int informationClass,
+        byte* buffer, uint size, out uint bytesReturned);
+
     [LibraryImport("kernel32.dll", SetLastError = true)]
     private static partial SafeProcessHandle OpenProcess(uint access, int inheritHandle, int pid);
 
@@ -233,4 +267,22 @@ internal readonly struct WindowsFileTime(uint low, uint high)
     public readonly uint High = high;
 
     public long Ticks => ((long)High << 32) | Low;
+}
+
+// UNICODE_STRING contains byte lengths and a pointer into the query buffer.
+[StructLayout(LayoutKind.Sequential)]
+internal readonly unsafe struct WindowsUnicodeString
+{
+    public readonly ushort Length;
+    public readonly ushort MaximumLength;
+    public readonly nint Buffer;
+
+    public string? Read(byte* start, uint size)
+    {
+        var offset = (byte*)Buffer - start;
+        return Length > 0 && Length <= MaximumLength && Length % sizeof(char) == 0 &&
+            offset >= sizeof(WindowsUnicodeString) && offset <= size && Length <= size - offset
+            ? new string((char*)Buffer, 0, Length / sizeof(char))
+            : null;
+    }
 }

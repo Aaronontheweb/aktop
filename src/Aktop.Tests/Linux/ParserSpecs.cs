@@ -6,6 +6,16 @@ namespace Aktop.Tests.Linux;
 
 public sealed class ParserSpecs
 {
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("\0", null)]
+    [InlineData("/bin/echo\0hello\0world\0", "/bin/echo hello world")]
+    [InlineData("/bin/echo\0hello", "/bin/echo hello")]
+    [InlineData("/bin/echo\0\0world\0", "/bin/echo  world")]
+    [InlineData("/bin/echo\0\0", "/bin/echo ")]
+    public void Command_line_joins_NUL_separated_arguments(string text, string? expected) =>
+        Assert.Equal(expected, LinuxProcessReader.ParseCommandLine(text));
+
     [Fact]
     public void Cpu_totals_and_cores_include_iowait_in_idle_and_count_guest_time_once()
     {

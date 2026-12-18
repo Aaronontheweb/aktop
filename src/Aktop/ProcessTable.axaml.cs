@@ -5,6 +5,7 @@ using Aktop.Actors;
 using Aktop.Readers;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 
@@ -32,13 +33,16 @@ internal sealed partial class ProcessTable : UserControl
         _compare = Compare;
         _headers =
         [
-            (ProcessColumn.Name, NameHeader, "Name"), (ProcessColumn.Pid, PidHeader, "PID"),
+            (ProcessColumn.Name, NameHeader, "Program"), (ProcessColumn.Pid, PidHeader, "PID"),
             (ProcessColumn.Owner, OwnerHeader, "Owner"), (ProcessColumn.Cpu, CpuHeader, "CPU"),
             (ProcessColumn.Memory, MemoryHeader, "Memory"),
             (ProcessColumn.Io, IoHeader, OperatingSystem.IsWindows() ? "I/O" : "Disk I/O"),
             (ProcessColumn.Threads, ThreadsHeader, "Threads")
         ];
         Rows.ItemsSource = _slots;
+        Rows.SelectionChanged += (_, _) => UpdateCount();
+        Rows.AddHandler(KeyDownEvent, OnRowsKeyDown, RoutingStrategies.Tunnel);
+        Filter.AddHandler(KeyDownEvent, OnFilterKeyDown, RoutingStrategies.Tunnel);
         UpdateHeaders();
     }
 
@@ -47,7 +51,10 @@ internal sealed partial class ProcessTable : UserControl
 
     public void SetWidth(double width)
     {
-        var profile = new ProcessProfile(width >= 900, width >= 1020, width >= 1700 ? 330 : width >= 1320 ? 160 : width < 560 ? 106 : 136);
+        // The table shares its row with memory, network and disks, so the command line only gets
+        // its own column on very wide windows; below that it is the Program cell's tooltip.
+        var profile = new ProcessProfile(width >= 900, width >= 1020, width >= 1700,
+            width >= 1700 ? 224 : width >= 1020 ? 124 : width < 560 ? 106 : 136);
         if (profile == _profile)
             return;
 
@@ -121,6 +128,57 @@ internal sealed partial class ProcessTable : UserControl
         Filter.Focus();
     }
 
+    private void OnFilterKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape)
+            return;
+
+        Filter.Clear();
+        e.Handled = true;
+    }
+
+    private void OnRowsKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (_slots.Count == 0)
+            return;
+
+        var current = Rows.SelectedIndex;
+        var target = e.Key switch
+        {
+            Key.Up => current - 1,
+            Key.Down => current + 1,
+            Key.PageUp => current - PageSize(),
+            Key.PageDown => Math.Max(current, 0) + PageSize(),
+            Key.Home => 0,
+            Key.End => _slots.Count - 1,
+            _ => (int?)null
+        };
+        if (target is not { } index)
+            return;
+
+        e.Handled = true;
+        Rows.SelectedIndex = Math.Clamp(index, 0, _slots.Count - 1);
+        Rows.Focus();
+        Rows.ScrollIntoView(Rows.SelectedIndex);
+    }
+
+    private int PageSize()
+    {
+        var viewport = Rows.FindDescendantOfType<ScrollViewer>()?.Viewport.Height ?? Rows.Bounds.Height;
+        var rowHeight = Rows.GetRealizedContainers().FirstOrDefault()?.Bounds.Height;
+        return Math.Max(1, (int)(viewport / (rowHeight is > 0 ? rowHeight.Value : 30)));
+    }
+
+    private void UpdateCount()
+    {
+        if (_processes is null)
+            return;
+
+        ProcessCount.Text = Rows.SelectedIndex >= 0
+            ? $"{Rows.SelectedIndex + 1:N0} of {_slots.Count:N0}"
+            : _query.Length == 0 ? $"{_processes.Count:N0}" : $"{_slots.Count:N0} matching of {_processes.Count:N0}";
+    }
+
     private void Refresh(bool sortNeeded)
     {
         if (_processes is null)
@@ -131,7 +189,8 @@ internal sealed partial class ProcessTable : UserControl
             _sorted.Clear();
             foreach (var process in _processes.Values)
             {
-                if (_query.Length == 0 || Matches(process.Name) || Matches(process.Owner) || Matches(process.Pid.ToString()))
+                if (_query.Length == 0 || Matches(process.Name) || Matches(process.Owner) ||
+                    Matches(process.Pid.ToString()) || Matches(process.CommandLine))
                     _sorted.Add(process);
             }
             _sorted.Sort(_compare);
@@ -149,9 +208,13 @@ internal sealed partial class ProcessTable : UserControl
 
         // Keep a stable collection of row slots. Avalonia only binds the realized containers and
         // changing a slot preserves the scroll offset even as the processes exchange ranks.
+        var selected = (Rows.SelectedItem as ProcessSlot)?.Identity;
+        var selectedIndex = -1;
         for (var i = 0; i < _sorted.Count; i++)
         {
             var process = _sorted[i];
+            if (selected == (process.Pid, process.StartTime))
+                selectedIndex = i;
             if (i == _slots.Count)
                 _slots.Add(new ProcessSlot(_profile));
             _slots[i].Set(process, _history?.GetValueOrDefault(process.Pid), peak);
@@ -159,7 +222,8 @@ internal sealed partial class ProcessTable : UserControl
         while (_slots.Count > _sorted.Count)
             _slots.RemoveAt(_slots.Count - 1);
 
-        ProcessCount.Text = _query.Length == 0 ? $"{_processes.Count:N0}" : $"{_slots.Count:N0} of {_processes.Count:N0}";
+        Rows.SelectedIndex = selectedIndex;
+        UpdateCount();
         Empty.IsVisible = _slots.Count == 0 && _query.Length > 0;
     }
 
@@ -204,7 +268,12 @@ internal sealed class ProcessSlot(ProcessProfile profile) : INotifyPropertyChang
     public string Name => _process?.Name ?? "n/a";
     public string Owner => _process?.Owner ?? "n/a";
     public int Pid => _process?.Pid ?? 0;
-    public string Cpu => Display.Percent(_process?.CpuPercent, "F1");
+    public string? CommandLine => _process?.CommandLine;
+    public (int Pid, DateTimeOffset? StartTime)? Identity => _process is { } process
+        ? (process.Pid, process.StartTime)
+        : null;
+    public string Cpu => Display.MillicoreText(Display.Millicores(_process?.CpuPercent));
+    public double Opacity { get; private set; } = 1;
     public string Memory => Display.Bytes(_process?.MemoryBytes);
     public string Io => _process is { } process ? Display.Rate(Display.Io(process)) : "n/a";
     public string Threads => Display.Count(_process?.ThreadCount);
@@ -215,7 +284,12 @@ internal sealed class ProcessSlot(ProcessProfile profile) : INotifyPropertyChang
         if (_process == process && ReferenceEquals(_history, history) && _peak == peak)
             return;
 
-        _process = process;
+        if (_process != process)
+        {
+            Opacity = Display.Millicores(process.CpuPercent) is { } cpu && Math.Round(cpu) == 0 &&
+                process.ReadPerSecond == 0 && process.WrittenPerSecond == 0 ? .45 : 1;
+            _process = process;
+        }
         _history = history;
         _peak = peak;
         PropertyChanged?.Invoke(this, AllProperties);
@@ -228,7 +302,7 @@ internal sealed class ProcessSlot(ProcessProfile profile) : INotifyPropertyChang
     }
 }
 
-internal readonly record struct ProcessProfile(bool Pid, bool Full, double CpuWidth);
+internal readonly record struct ProcessProfile(bool Pid, bool Full, bool Command, double CpuWidth);
 
 internal sealed class ProcessCells : Grid
 {
@@ -237,7 +311,7 @@ internal sealed class ProcessCells : Grid
 
     public ProcessCells()
     {
-        ColumnDefinitions = new ColumnDefinitions("*,0,0,0,74,84,0");
+        ColumnDefinitions = new ColumnDefinitions("2*,0,0,0,74,84,0,0");
         Children.CollectionChanged += (_, _) => UpdateColumns();
     }
 
@@ -256,11 +330,14 @@ internal sealed class ProcessCells : Grid
 
     private void UpdateColumns()
     {
-        ColumnDefinitions[1].Width = new GridLength(Profile.Pid ? 72 : 0);
-        ColumnDefinitions[2].Width = new GridLength(Profile.Full ? 86 : 0);
+        ColumnDefinitions[1].Width = new GridLength(Profile.Pid ? 56 : 0);
+        ColumnDefinitions[2].Width = new GridLength(Profile.Full ? 72 : 0);
         ColumnDefinitions[3].Width = new GridLength(Profile.CpuWidth);
-        ColumnDefinitions[6].Width = new GridLength(Profile.Full ? 64 : 0);
+        ColumnDefinitions[4].Width = new GridLength(Profile.Full ? 68 : 74);
+        ColumnDefinitions[5].Width = new GridLength(Profile.Full ? 80 : 84);
+        ColumnDefinitions[6].Width = new GridLength(Profile.Full ? 54 : 0);
+        ColumnDefinitions[7].Width = Profile.Command ? new GridLength(3, GridUnitType.Star) : new GridLength(0);
         foreach (var child in Children)
-            child.IsVisible = GetColumn(child) switch { 1 => Profile.Pid, 2 or 6 => Profile.Full, _ => true };
+            child.IsVisible = GetColumn(child) switch { 1 => Profile.Pid, 2 or 6 => Profile.Full, 7 => Profile.Command, _ => true };
     }
 }

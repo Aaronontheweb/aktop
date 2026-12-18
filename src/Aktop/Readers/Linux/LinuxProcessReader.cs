@@ -34,7 +34,7 @@ internal sealed partial class LinuxProcessReader : IProcessReader
         }
     }
 
-    public ProcessReadResult ReadProcess(int pid)
+    public ProcessReadResult ReadProcess(int pid, bool includeCommandLine = false)
     {
         var path = "/proc/" + pid.ToString(CultureInfo.InvariantCulture);
         var (stat, missing) = LinuxFiles.ReadProcessFile(path + "/stat");
@@ -50,9 +50,30 @@ internal sealed partial class LinuxProcessReader : IProcessReader
         var uid = ProcPidStatus.ParseRealUid(status ?? "");
         var owner = uid is { } id ? _users.GetValueOrDefault(id) ?? id.ToString(CultureInfo.InvariantCulture) : null;
         var (read, written) = ProcPidIo.Parse(io ?? "");
+        string? commandLine = null;
+        if (includeCommandLine && counters.SinceBoot.HasValue)
+        {
+            var (cmdline, _) = LinuxFiles.ReadProcessFile(path + "/cmdline");
+            var (latest, _) = LinuxFiles.ReadProcessFile(path + "/stat");
+            if (latest is null ||
+                ProcPidStat.Parse(latest, _clockTicksPerSecond, Environment.SystemPageSize).SinceBoot != counters.SinceBoot)
+                return Gone.Instance;
+
+            commandLine = ParseCommandLine(cmdline);
+        }
+
         return new ProcessCounters(Stopwatch.GetElapsedTime(0),
             _bootTime + counters.SinceBoot, counters.Name, owner, counters.Threads,
-            counters.CpuTime, counters.RssBytes, read, written);
+            counters.CpuTime, counters.RssBytes, read, written, commandLine);
+    }
+
+    internal static string? ParseCommandLine(string? text)
+    {
+        if (text is null or "" or "\0")
+            return null;
+
+        // Remove the terminator and preserve empty arguments between separators.
+        return (text[^1] == '\0' ? text[..^1] : text).Replace('\0', ' ');
     }
 
     private static long ReadClockTicks()

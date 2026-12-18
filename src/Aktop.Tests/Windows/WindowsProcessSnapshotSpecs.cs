@@ -9,6 +9,15 @@ namespace Aktop.Tests.Windows;
 public sealed class WindowsProcessSnapshotSpecs
 {
     [Fact]
+    public void Command_line_unicode_string_matches_the_x64_layout()
+    {
+        Assert.Equal(16, Marshal.SizeOf<WindowsUnicodeString>());
+        Assert.Equal(0, Marshal.OffsetOf<WindowsUnicodeString>(nameof(WindowsUnicodeString.Length)).ToInt32());
+        Assert.Equal(2, Marshal.OffsetOf<WindowsUnicodeString>(nameof(WindowsUnicodeString.MaximumLength)).ToInt32());
+        Assert.Equal(8, Marshal.OffsetOf<WindowsUnicodeString>(nameof(WindowsUnicodeString.Buffer)).ToInt32());
+    }
+
+    [Fact]
     public void Header_matches_the_x64_system_process_information_abi()
     {
         Assert.Equal(0x100, Marshal.SizeOf<SystemProcessInformation>());

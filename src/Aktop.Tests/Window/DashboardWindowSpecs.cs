@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -27,7 +28,7 @@ public sealed class DashboardWindowSpecs
 
     private static readonly ProcessUsage[] SampleProcesses =
     [
-        new(12, null, "Zebra", "Ada", 2, 50, 50, 15, 0),
+        new(12, DateTimeOffset.UnixEpoch, "Zebra", "Ada", 2, 50, 50, 15, 0, "/usr/bin/zebra --worker queue"),
         new(75, null, "alpha", "Carl", 5, 20, 10, 70, 0),
         new(53, null, "Beta", "Bri", 8, 30, 30, 30, 0),
         new(3, null, "zed", null, null, null, null, null, null)
@@ -79,7 +80,7 @@ public sealed class DashboardWindowSpecs
     }
 
     [AvaloniaFact]
-    public void Filter_matches_name_pid_or_owner_and_clear_restores_rows()
+    public void Filter_matches_program_pid_owner_and_command_and_both_clear_controls_work()
     {
         var window = Open();
         try
@@ -88,12 +89,30 @@ public sealed class DashboardWindowSpecs
             var filter = Find<TextBox>(table, "Filter");
             window.Apply(StateWithProcesses().TakeFrame(0).Frame);
 
-            foreach (var (query, pid) in new[] { (" ALP ", 75), ("53", 53), ("aDa", 12) })
+            foreach (var (query, pid) in new[] { (" ALP ", 75), ("53", 53), ("aDa", 12), ("WORKER", 12) })
             {
                 filter.Text = query;
                 Dispatcher.UIThread.RunJobs();
                 Assert.Equal(pid, Assert.Single(table.VisibleRows).Pid);
             }
+
+            var count = Find<TextBlock>(table, "ProcessCount");
+            Assert.Equal("1 matching of 4", count.Text);
+            Find<ListBox>(table, "Rows").SelectedIndex = 0;
+            Assert.Equal("1 of 1", count.Text);
+            filter.Focus();
+            using (window.CaptureRenderedFrame())
+            {
+                var clear = Assert.Single(filter.GetVisualDescendants().OfType<Button>(), button => button.IsVisible);
+                Click(window, clear);
+            }
+            Assert.Equal(4, table.VisibleRows.Count);
+
+            filter.Focus();
+            filter.Text = "worker";
+            Dispatcher.UIThread.RunJobs();
+            Press(window, PhysicalKey.Escape);
+            Assert.Equal(4, table.VisibleRows.Count);
 
             filter.Text = "missing";
             Dispatcher.UIThread.RunJobs();
@@ -105,6 +124,148 @@ public sealed class DashboardWindowSpecs
             Dispatcher.UIThread.RunJobs();
             Assert.False(empty.IsVisible);
             Assert.Equal(4, table.VisibleRows.Count);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(1800, true)]
+    [InlineData(1360, false)]
+    [InlineData(760, false)]
+    public void Process_cells_show_millicores_and_commands_for_the_available_width(int width, bool showCommand)
+    {
+        var window = Open(width, 1260, Machine with { LogicalCores = 8 });
+        try
+        {
+            var table = Find<ProcessTable>(window, "ProcessPanel");
+            var state = StateWithProcesses().Record(SampleProcesses[0] with { CpuPercent = 3200 }, 0)
+                .Record(new CpuUsage(19, 16, 3, []), 0);
+            window.Apply(state.TakeFrame(0).Frame);
+            using var image = window.CaptureRenderedFrame();
+
+            Assert.Equal("19%", Find<TextBlock>(window, "CpuTotal").Text);
+            Assert.Equal($"{1520:N0}m of {8000:N0}m", Find<TextBlock>(window, "CpuCapacity").Text);
+            Assert.Equal("Program", Find<Button>(table, "NameHeader").Content);
+            Assert.Equal(showCommand, Find<TextBlock>(table, "CommandHeader").IsVisible);
+            Assert.Equal("CPU time in millicores: 1000m is one core fully busy.",
+                ToolTip.GetTip(Find<Button>(table, "CpuHeader")));
+
+            var rows = Find<ListBox>(table, "Rows");
+            var row = Assert.IsType<ListBoxItem>(rows.ContainerFromIndex(0));
+            var program = row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "ProgramCell");
+            var command = row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "CommandCell");
+            var cpu = row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == $"{32000:N0}m");
+            Assert.True(cpu.TextLayout.Width <= cpu.Bounds.Width);
+            Assert.Equal("Zebra", program.Text);
+            Assert.Equal(SampleProcesses[0].CommandLine, ToolTip.GetTip(program));
+            Assert.Equal(showCommand, command.IsVisible);
+            Assert.Equal(SampleProcesses[0].CommandLine, command.Text);
+            Assert.Equal(TextTrimming.CharacterEllipsis, command.TextTrimming);
+            Assert.Equal("n/a", table.VisibleRows[^1].Cpu);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Idle_rows_dim_only_with_zero_rounded_cpu_and_known_zero_io()
+    {
+        var window = Open();
+        try
+        {
+            var process = SampleProcesses[0] with { CpuPercent = .04, ReadPerSecond = 0, WrittenPerSecond = 0 };
+            var state = DashboardState.Empty.Record(process, 0);
+            window.Apply(state.TakeFrame(0).Frame);
+            using var image = window.CaptureRenderedFrame();
+
+            var table = Find<ProcessTable>(window, "ProcessPanel");
+            var rows = Find<ListBox>(table, "Rows");
+            var row = Assert.IsType<ListBoxItem>(rows.ContainerFromIndex(0));
+            var cells = Assert.Single(row.GetVisualDescendants().OfType<ProcessCells>());
+            Assert.Equal(.45, cells.Opacity);
+
+            foreach (var sample in new[]
+            {
+                process with { CpuPercent = .06 }, process with { ReadPerSecond = .01 },
+                process with { WrittenPerSecond = .01 }, process with { CpuPercent = null },
+                process with { ReadPerSecond = null }
+            })
+            {
+                window.Apply(state.Record(sample, 1).TakeFrame(1).Frame);
+                Assert.Equal(1, cells.Opacity);
+            }
+
+            window.Apply(state.TakeFrame(2).Frame);
+            Assert.Equal(.45, cells.Opacity);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Selection_follows_the_process_through_keyboard_moves_sorts_and_frames()
+    {
+        var window = Open();
+        try
+        {
+            var table = Find<ProcessTable>(window, "ProcessPanel");
+            var rows = Find<ListBox>(table, "Rows");
+            var count = Find<TextBlock>(table, "ProcessCount");
+            var state = StateWithProcesses();
+            for (var i = 100; i < 140; i++)
+                state = state.Record(SampleProcesses[3] with { Pid = i }, 0);
+
+            window.Apply(state.TakeFrame(0).Frame);
+            using var image = window.CaptureRenderedFrame();
+            Assert.Equal("44", count.Text);
+            var first = Assert.IsType<ListBoxItem>(rows.ContainerFromIndex(0));
+            Click(window, first);
+            Assert.True(first.IsSelected);
+            Assert.Equal("1 of 44", count.Text);
+
+            Press(window, PhysicalKey.ArrowDown);
+            Assert.Equal("2 of 44", count.Text);
+            Press(window, PhysicalKey.ArrowUp);
+            Assert.Equal("1 of 44", count.Text);
+            var viewport = Assert.IsType<ScrollViewer>(rows.Scroll).Viewport.Height;
+            var page = (int)(viewport / first.Bounds.Height);
+            Assert.InRange(page, 2, 43);
+            Press(window, PhysicalKey.PageDown);
+            Assert.Equal(page, rows.SelectedIndex);
+            Press(window, PhysicalKey.PageUp);
+            Assert.Equal("1 of 44", count.Text);
+            Press(window, PhysicalKey.End);
+            Assert.Equal("44 of 44", count.Text);
+            Press(window, PhysicalKey.Home);
+            Assert.Equal("1 of 44", count.Text);
+
+            Click(Find<Button>(table, "NameHeader"));
+            Assert.Equal(12, Assert.IsType<ProcessSlot>(rows.SelectedItem).Pid);
+            Assert.Equal("3 of 44", count.Text);
+
+            var current = SampleProcesses[0];
+            state = state.Record(current with { Name = "aardvark" }, 1);
+            window.Apply(state.TakeFrame(1).Frame);
+            Assert.Equal(12, Assert.IsType<ProcessSlot>(rows.SelectedItem).Pid);
+            Assert.Equal("1 of 44", count.Text);
+
+            var reused = state.Record(current with { StartTime = current.StartTime?.AddSeconds(1) }, 2);
+            window.Apply(reused.TakeFrame(2).Frame);
+            Assert.Null(rows.SelectedItem);
+            Assert.Equal("44", count.Text);
+
+            Press(window, PhysicalKey.Home);
+            var selectedPid = Assert.IsType<ProcessSlot>(rows.SelectedItem).Pid;
+            window.Apply(reused.ForgetProcess(selectedPid).TakeFrame(3).Frame);
+            Assert.Null(rows.SelectedItem);
+            Assert.Equal("43", count.Text);
         }
         finally
         {
@@ -368,6 +529,11 @@ public sealed class DashboardWindowSpecs
         try
         {
             window.Apply(ExampleFrame.Create());
+            if (width < 900)
+            {
+                Dispatcher.UIThread.RunJobs();
+                Assert.IsType<ScrollViewer>(window.Content).ScrollToEnd();
+            }
             using var image = window.CaptureRenderedFrame();
             Assert.NotNull(image);
             Assert.Equal(new PixelSize(width, height), image.PixelSize);
@@ -380,6 +546,11 @@ public sealed class DashboardWindowSpecs
                     Assert.True(graph.TranslatePoint(new Point(0, graph.Bounds.Height), window)?.Y < height);
                 }
                 Assert.True(Find<TextBlock>(window, "Footer").TranslatePoint(default, window)?.Y < height);
+            }
+            else
+            {
+                var table = Find<ProcessTable>(window, "ProcessPanel");
+                Assert.True(table.TranslatePoint(new Point(0, table.Bounds.Height), window)?.Y < height);
             }
             var destination = Path.Combine(AppContext.BaseDirectory, "dashboard-screenshots");
             Directory.CreateDirectory(destination);
@@ -404,6 +575,21 @@ public sealed class DashboardWindowSpecs
 
     private static T Find<T>(Control parent, string name) where T : Control =>
         parent.FindControl<T>(name) ?? throw new InvalidOperationException($"Control {name} is missing.");
+
+    private static void Click(MainWindow window, Control control)
+    {
+        var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window);
+        var position = Assert.IsType<Point>(point);
+        window.MouseDown(position, MouseButton.Left);
+        window.MouseUp(position, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void Press(MainWindow window, PhysicalKey key)
+    {
+        window.KeyPressQwerty(key, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+    }
 
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 

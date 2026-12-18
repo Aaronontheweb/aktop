@@ -7,6 +7,16 @@ namespace Aktop.Tests.MacOS;
 
 public sealed class MacOSReadingSpecs
 {
+    [Fact]
+    public void Process_arguments_skip_the_executable_path_padding_and_environment()
+    {
+        var buffer = "\u0004\0\0\0/opt/bin/worker\0\0\0worker\0\0--label\0café\0KEY=value\0"u8;
+        Assert.Equal("worker  --label café", MacOSProcessArguments.Parse(buffer));
+        Assert.Null(MacOSProcessArguments.Parse(buffer[..2]));
+        Assert.Null(MacOSProcessArguments.Parse(buffer[..^12]));
+        Assert.Null(MacOSProcessArguments.Parse("\0\0\0\0/opt/bin/worker\0"u8));
+    }
+
     [Theory]
     [InlineData(125, 3, false, null, 24_000_000UL)] // Native arm64
     [InlineData(1, 1, false, null, 1_000_000_000UL)] // Native Intel

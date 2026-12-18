@@ -9,6 +9,9 @@ internal static class Display
     public static string Percent(double? value, string format = "F0") =>
         value is { } number ? $"{number.ToString(format)}%" : "n/a";
 
+    public static double? Millicores(double? percent) => percent * 10;
+    public static string MillicoreText(double? value) => value is { } number ? $"{number:N0}m" : "n/a";
+
     public static string Count(double? value) => value is { } number ? $"{number:N0}" : "n/a";
     public static string Bytes(double? value) => value is { } number ? Size(number) : "n/a";
     public static string Rate(double? value) => value is { } number ? Size(number) + "/s" : "n/a";
