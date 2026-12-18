@@ -58,7 +58,7 @@ public sealed partial class DashboardWindowSpecs
             else
             {
                 var legend = Find<StackPanel>(window, "CpuLegend");
-                var limits = Find<TextBlock>(window, "LimitsNote");
+                var limits = Find<PathIcon>(window, "LimitsNote");
                 Assert.True(limits.TranslatePoint(new Point(limits.Bounds.Width, 0), window)?.X
                             <= legend.TranslatePoint(default, window)?.X);
             }
@@ -78,9 +78,9 @@ public sealed partial class DashboardWindowSpecs
             var item = Find<StackPanel>(window, "BatteryItem");
             var percent = Find<TextBlock>(window, "BatteryPercent");
             var time = Find<TextBlock>(window, "BatteryTime");
-            var mark = Find<TextBlock>(window, "BatteryCharging");
+            var mark = Find<PathIcon>(window, "BatteryCharging");
             var fill = Find<Border>(window, "BatteryFill");
-            var limits = Find<TextBlock>(window, "LimitsNote");
+            var limits = Find<PathIcon>(window, "LimitsNote");
             window.Apply(new DashboardFrame());
             Assert.False(item.IsVisible);
             Assert.DoesNotContain(Machine.BatteryLimit, Assert.IsType<string>(ToolTip.GetTip(limits)));

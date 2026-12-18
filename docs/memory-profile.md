@@ -115,6 +115,23 @@ dotnet tool install --tool-path /tmp/aktop-tools dotnet-gcdump
 
 For a clean AOT binary, use `VmRSS` in `/proc/$pid/status` and `Rss`, `Pss`, `Private_Clean` and `Private_Dirty` in `/proc/$pid/smaps_rollup`. Group `/proc/$pid/smaps` by mapping pathname to identify mapped libraries and fonts. Subtract the `utime + stime` counts in `/proc/$pid/stat` over a timed window and divide by `getconf CLK_TCK` and elapsed seconds. Stop with `kill -TERM "$pid"` and check the exit status from `wait "$pid"`.
 
+## Paired runs on the real process list
+
+Single runs on this shared VM moved by several points of CPU from one run to the next, so the final check ran both AOT builds at the same time. Each round started `dev` at `08e1d21` and this branch on their own Xvfb displays at 1360×900, waited 60 seconds, then measured for 120 seconds. Both watched the machine's real process list of 355–393 processes.
+
+| Round | dev CPU | branch CPU | dev RSS | branch RSS |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 6.42% | 6.35% | 191 MiB | 164 MiB |
+| 2 | 5.67% | 7.47% | 191 MiB | 163 MiB |
+| 3 | 6.16% | 5.59% | 187 MiB | 167 MiB |
+| 4 | 6.69% | 6.40% | 189 MiB | 168 MiB |
+| 5 | 9.68% | 8.54% | 190 MiB | 163 MiB |
+| 6 | 6.71% | 6.91% | 186 MiB | 167 MiB |
+
+RSS fell by about **22 MiB** in every round. CPU did not change: the mean paired difference was −0.01 points, and the branch was lower in four rounds out of six.
+
+`perf record -F 499` on both builds for 60 seconds agreed. Each used 7.5% of one core. GC on the UI thread fell from 10.4% to 6.3% of samples, because unchanged rows no longer rebuild. GC on the worker threads rose from 3.4% to 6.3%, because they now build the sparkline history as immutable dictionaries. Akka's own code was 1.4% of samples, about 0.1% of a core. Most CPU went to Avalonia, Skia and the kernel formatting /proc files.
+
 ## Verification and next measurement
 
 Release build and `win-x64`, `osx-arm64` and `osx-x64` RID builds completed with zero warnings. Three Release test runs each passed 192 tests with 15 platform skips. The Linux Native AOT publish produced zero IL2xxx and IL3xxx warnings.
@@ -123,4 +140,6 @@ The clean Native AOT builds ran for 60 seconds under Xvfb and exited with code 0
 
 A separate minimized run used the instrumented AOT builds with 450 idle child processes. The X11 window was marked hidden and unmapped just after startup. Each run applied one startup frame and then stopped applying frames. Over the last 30 seconds, app CPU was **3.27% → 1.87%**, compared with 4.87% in the CPU profile. At 65 seconds app RSS was **188.7 → 166.5 MiB**. Xvfb reported 0.00% in both runs at the resolution of the process CPU counters.
 
-Repeat on the real 400–750-process list with the usual graphics backend and the machine quiet. Measure X11 software and hardware sessions separately before changing graphics initialization. The next allocation capture should include the renderer and text shaping after `Apply` so that work can be matched to the multi-MiB/s process-wide allocation rate.
+The CPU drops in these two paragraphs did not hold up on the real process list. The paired runs below found no CPU change.
+
+Measure X11 software and hardware sessions separately before changing graphics initialization. The next allocation capture should include the renderer and text shaping after `Apply` so that work can be matched to the multi-MiB/s process-wide allocation rate.
