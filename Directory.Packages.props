@@ -5,7 +5,7 @@
     <AvaloniaVersion>12.2.2</AvaloniaVersion>
     <AkkaVersion>1.6.0-beta10</AkkaVersion>
     <!-- xunit v3 3.x: Akka.Hosting.TestKit 1.6 is built against xunit.v3.extensibility.core 3.2.2. -->
-    <XunitVersion>3.2.2</XunitVersion>
+    <XunitVersion>4.0.4</XunitVersion>
     <XunitRunnerVersion>3.1.5</XunitRunnerVersion>
     <TestSdkVersion>18.11.0</TestSdkVersion>
   </PropertyGroup>
