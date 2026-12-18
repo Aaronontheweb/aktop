@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Aktop.Actors;
+using Aktop.Readers;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -40,6 +41,7 @@ internal sealed class CoreHistoryGraph : Control
 
     private ImmutableArray<CpuPoint> _history = [];
     private ImmutableArray<CoreUsage> _cores = [];
+    private CpuTemperatures _temperatures = CpuTemperatures.Unavailable;
     private CoreRow[] _rows = [];
     private double[,] _samples = new double[0, 0];
     private WriteableBitmap? _bitmap;
@@ -85,6 +87,12 @@ internal sealed class CoreHistoryGraph : Control
         _history = frame.CpuHistory;
         _now = frame.Timestamp;
         Rebuild();
+    }
+
+    public void SetTemperatures(CpuTemperatures temperatures)
+    {
+        _temperatures = temperatures;
+        InvalidateVisual();
     }
 
     private void Rebuild()
@@ -164,7 +172,7 @@ internal sealed class CoreHistoryGraph : Control
             while (sample + 1 < _history.Length && _history[sample + 1].Timestamp <= target)
                 sample++;
 
-            if (sample < 0 || Stopwatch.GetElapsedTime(_history[sample].Timestamp, target).TotalSeconds > 1.8)
+            if (sample < 0 || Stopwatch.GetElapsedTime(_history[sample].Timestamp, target) > _history[sample].Usage.SampleInterval * 1.8)
                 continue;
             for (var row = 0; row < _rows.Length; row++)
             {
@@ -194,6 +202,9 @@ internal sealed class CoreHistoryGraph : Control
         var labelStep = 4;
         while (labelStep * _rowHeight < 22)
             labelStep *= 2;
+        var temperatureWidth = graphs || !_temperatures.Cores.IsEmpty ? 47 : 0;
+        var labelEveryCore = graphs || temperatureWidth > 0 && _rowHeight >= 11;
+        var labelSize = graphs || _rowHeight < 11 ? 12 : 10;
         for (var i = 0; i < _rows.Length; i++)
         {
             var row = _rows[i];
@@ -202,21 +213,23 @@ internal sealed class CoreHistoryGraph : Control
             var h = graphs ? _rowHeight - 2 : _rowHeight;
             if (graphs)
                 DrawLane(context, i, field, row.Y, h);
-            if (graphs || i % labelStep == 0)
-                DrawLabel(context, DisplayId(row.Start), Gutter - 12, row.Y + h / 2d, Dim, alignRight: true);
+            if (labelEveryCore || i % labelStep == 0)
+                DrawLabel(context, DisplayId(row.Start), Gutter - 12, row.Y + h / 2d, Dim, labelSize);
 
             var labelWidth = graphs && !_narrow ? 42 : 0;
-            var barWidth = _nowWidth - Gap - labelWidth;
+            var barWidth = _nowWidth - Gap - labelWidth - temperatureWidth;
             var barHeight = graphs ? Math.Min(12, h - 4) : h - (h > 3 ? 1 : 0);
             var bar = new Rect(nowX, row.Y + (h - barHeight) / 2d, barWidth, barHeight);
             context.DrawRectangle(Panel, null, bar);
             if (value is > 0)
                 context.DrawRectangle(brush, null, bar.WithWidth(barWidth * Math.Clamp(value.Value / 100, 0, 1)));
             if (labelWidth > 0)
-                DrawLabel(context, Display.Percent(value), Bounds.Width, row.Y + h / 2d, Secondary, alignRight: true);
+                DrawLabel(context, Display.Percent(value), Bounds.Width - temperatureWidth, row.Y + h / 2d, Secondary, labelSize);
+            if (temperatureWidth > 0 && (labelEveryCore || i % labelStep == 0))
+                DrawLabel(context, TemperatureLabel(i), Bounds.Width, row.Y + h / 2d, Secondary, labelSize);
         }
 
-        if (_hover is { } pointer && field.Contains(pointer))
+        if (_hover is { } pointer && pointer.Y >= 0 && pointer.Y < Height && pointer.X >= field.X)
             DrawHover(context, pointer, field);
     }
 
@@ -290,17 +303,19 @@ internal sealed class CoreHistoryGraph : Control
         while (rowIndex + 1 < _rows.Length && _rows[rowIndex + 1].Y <= pointer.Y)
             rowIndex++;
         var row = _rows[rowIndex];
-        var column = (int)Math.Round((pointer.X - field.X) / field.Width * (Columns - 1));
+        var column = (int)Math.Round(Math.Clamp((pointer.X - field.X) / field.Width, 0, 1) * (Columns - 1));
         var seconds = (Columns - 1 - column) / 2d;
         var value = _samples[rowIndex, column];
         var total = AtAge(seconds)?.TotalPercent;
         var name = row.Count == 1 ? $"Core {_cores[row.Start].Id}" : $"Cores {_cores[row.Start].Id} to {_cores[row.Start + row.Count - 1].Id}";
         var when = seconds < 1 ? "now" : $"{seconds:F0} s ago";
-        var label = Format($"{name}, {Display.Percent(value == 0 ? null : value - 1)}  ·  All cores {Display.Percent(total)}, {when}", Dark);
+        var percent = pointer.X > field.Right ? Current(row) : value == 0 ? null : value - 1;
+        var label = Format($"{name}, {Display.Percent(percent)}  ·  All cores {Display.Percent(total)}, {when}  ·  Temp {TemperatureLabel(rowIndex)}", Dark);
         var x = Math.Max(field.X, Math.Min(pointer.X + 8, field.Right - label.Width - 16));
         var y = pointer.Y < field.Height / 2 ? row.Y + _rowHeight + 8 : row.Y - label.Height - 12;
         context.DrawRectangle(Highlight, null, new Rect(field.X, row.Y, field.Width, _rowHeight));
-        context.DrawLine(Crosshair, new Point(pointer.X, 0), new Point(pointer.X, field.Height));
+        if (field.Contains(pointer))
+            context.DrawLine(Crosshair, new Point(pointer.X, 0), new Point(pointer.X, field.Height));
         context.DrawRectangle(Ink, null, new Rect(x, y, label.Width + 16, label.Height + 8), 3, 3);
         context.DrawText(label, new Point(x + 8, y + 4));
     }
@@ -325,19 +340,29 @@ internal sealed class CoreHistoryGraph : Control
         return value;
     }
 
+    internal string TemperatureLabel(int index)
+    {
+        var row = _rows[index];
+        double? peak = null;
+        for (var i = row.Start; i < row.Start + row.Count; i++)
+            if (_temperatures.Cores.TryGetValue(_cores[i].Id, out var celsius))
+                peak = Math.Max(peak ?? celsius, celsius);
+        return Display.Celsius(peak);
+    }
+
     private string DisplayId(int i) => _cores[i].Id.StartsWith("cpu", StringComparison.Ordinal) ? _cores[i].Id[3..] : _cores[i].Id;
     private static string Group(string id) => id.IndexOf(':') is >= 0 and var separator ? id[..separator] : "";
     private static int HeatIndex(double value) => (int)Math.Clamp(Math.Round(value), 0, 100);
     private static int Pixel(Color color) => unchecked((int)0xff000000) | color.R << 16 | color.G << 8 | color.B;
 
-    private static void DrawLabel(DrawingContext context, string text, double x, double y, IBrush brush, bool alignRight)
+    private static void DrawLabel(DrawingContext context, string text, double x, double y, IBrush brush, int fontSize)
     {
-        var label = Format(text, brush);
-        context.DrawText(label, new Point(alignRight ? x - label.Width : x, y - label.Height / 2));
+        var label = Format(text, brush, fontSize);
+        context.DrawText(label, new Point(x - label.Width, y - label.Height / 2));
     }
 
-    private static FormattedText Format(string text, IBrush brush) =>
-        new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Font, 12, brush);
+    private static FormattedText Format(string text, IBrush brush, int fontSize = 12) =>
+        new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Font, fontSize, brush);
 
     private static Color[] BuildRamp()
     {

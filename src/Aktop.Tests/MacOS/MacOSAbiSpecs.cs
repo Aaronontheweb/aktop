@@ -14,7 +14,8 @@ public sealed class MacOSAbiSpecs
         Layout<MacOSTimeval>(16, (nameof(MacOSTimeval.Seconds), 0), (nameof(MacOSTimeval.Microseconds), 8));
         Layout<MacOSCoreTicks>(16, (nameof(MacOSCoreTicks.User), 0), (nameof(MacOSCoreTicks.System), 4),
             (nameof(MacOSCoreTicks.Idle), 8), (nameof(MacOSCoreTicks.Nice), 12));
-        Layout<MacOSVmStatistics>(152, (nameof(MacOSVmStatistics.Wired), 12), (nameof(MacOSVmStatistics.Purgeable), 88),
+        Layout<MacOSVmStatistics>(152, (nameof(MacOSVmStatistics.Free), 0), (nameof(MacOSVmStatistics.Wired), 12),
+            (nameof(MacOSVmStatistics.Purgeable), 88), (nameof(MacOSVmStatistics.Speculative), 92),
             (nameof(MacOSVmStatistics.Compressor), 128), (nameof(MacOSVmStatistics.External), 136),
             (nameof(MacOSVmStatistics.Internal), 140));
         Layout<MacOSSwapUsage>(32, (nameof(MacOSSwapUsage.Total), 0), (nameof(MacOSSwapUsage.Used), 16));

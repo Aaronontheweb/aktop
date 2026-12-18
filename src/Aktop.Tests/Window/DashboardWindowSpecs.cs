@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
 using Aktop.Actors;
 using Aktop.Readers;
@@ -6,8 +7,10 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 using Xunit;
 
@@ -163,6 +166,140 @@ public sealed class DashboardWindowSpecs
                 using var rendered = window.CaptureRenderedFrame();
                 Assert.NotNull(rendered);
             }
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Cpu_clock_load_and_temperatures_follow_the_latest_sensor_values()
+    {
+        var window = Open();
+        try
+        {
+            var state = DashboardState.Empty.Record(new CpuUsage(40, 25, 15,
+                [new("17", 30), new("3", 60), new("8", 20)]), 0);
+            window.Apply(state.TakeFrame(0).Frame);
+
+            var clock = Find<TextBlock>(window, "CpuClock");
+            var load = Find<TextBlock>(window, "CpuLoad");
+            var peak = Find<TextBlock>(window, "CpuTemperature");
+            var cores = Find<CoreHistoryGraph>(window, "Cores");
+            Assert.Equal("n/a", clock.Text);
+            Assert.False(load.IsVisible);
+            Assert.Equal("Temp n/a", peak.Text);
+
+            var temperatures = new CpuTemperatures(ImmutableDictionary<string, double>.Empty.Add("3", 72).Add("17", 59), 68);
+            state = state.Record(new CpuClockSample(3000), 1)
+                .Record(new LoadAverageSample(new(.5, 1.25, 2)), 1)
+                .Record(new CpuTemperatureSample(temperatures), 1);
+            window.Apply(state.TakeFrame(1).Frame);
+            Assert.Equal(Display.Gigahertz(3000), clock.Text);
+            Assert.True(load.IsVisible);
+            Assert.Equal($"Load {.5:F2} / {1.25:F2} / {2d:F2}", load.Text);
+            Assert.Equal("Temp 72 °C", peak.Text);
+            Assert.Equal(["59 °C", "72 °C", "n/a"], Enumerable.Range(0, 3).Select(cores.TemperatureLabel));
+
+            state = state.Record(new CpuClockSample(null), 2).Record(new LoadAverageSample(null), 2)
+                .Record(new CpuTemperatureSample(CpuTemperatures.Unavailable with { Package = 65 }), 2);
+            window.Apply(state.TakeFrame(2).Frame);
+            Assert.Equal("n/a", clock.Text);
+            Assert.False(load.IsVisible);
+            Assert.Equal("Package 65 °C", peak.Text);
+            Assert.Equal("n/a", cores.TemperatureLabel(0));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(80, "#a9bec5")]
+    [InlineData(81, "#ffab73")]
+    [InlineData(95, "#ffab73")]
+    [InlineData(96, "#e8663f")]
+    public void Memory_percentages_and_swap_bar_follow_their_own_totals(int swapUsed, string fill)
+    {
+        var window = Open();
+        try
+        {
+            var memory = new MemoryReading(600, 1000, (ulong)swapUsed, 100, 400, 250, 150);
+            window.Apply(DashboardState.Empty.Record(new MemorySample(memory), 0).TakeFrame(0).Frame);
+            foreach (var (name, value) in new[] { ("Used", .6), ("Available", .4), ("Cached", .25), ("Free", .15) })
+            {
+                Assert.Equal(value, Find<SpaceBar>(window, name + "Bar").Value);
+                Assert.Equal(Display.Percent(value * 100), Find<TextBlock>(window, name + "Percent").Text);
+            }
+
+            var swap = Find<SpaceBar>(window, "SwapBar");
+            Assert.Equal(swapUsed / 100d, swap.Value);
+            Assert.Equal(Color.Parse(fill), Assert.IsAssignableFrom<ISolidColorBrush>(swap.Fill).Color);
+            Assert.Equal($"{swapUsed}%", Find<TextBlock>(window, "SwapPercent").Text);
+
+            window.Apply(new DashboardFrame());
+            Assert.Null(swap.Value);
+            Assert.Equal("n/a", Find<TextBlock>(window, "Swap").Text);
+            Assert.Equal("n/a", Find<TextBlock>(window, "FreePercent").Text);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Each_disk_has_a_busy_bar_and_an_unavailable_disk_has_no_fill()
+    {
+        var window = Open();
+        try
+        {
+            window.Apply(DashboardState.Empty
+                .Record(new VolumeUsage("a", "Data", 50, 100, 0, 0, 42), 0)
+                .Record(new VolumeUsage("b", "Backup", 50, 100, 0, 0, null), 0)
+                .TakeFrame(0).Frame);
+            using var image = window.CaptureRenderedFrame();
+            var volumes = Find<ItemsControl>(window, "Volumes");
+            var bars = volumes.GetVisualDescendants().OfType<SpaceBar>().Where(bar => bar.Name == "BusyBar").ToArray();
+            Assert.Collection(bars, bar => Assert.Equal(.42, bar.Value), bar => Assert.Null(bar.Value));
+            var labels = volumes.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text);
+            Assert.Contains("42%", labels);
+            Assert.Contains("n/a", labels);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Refresh_buttons_step_and_clamp_and_the_header_shows_local_time()
+    {
+        var window = Open();
+        try
+        {
+            var changes = new List<TimeSpan>();
+            window.RefreshChanged += change => changes.Add(change.Interval);
+            var label = Find<TextBlock>(window, "RefreshInterval");
+            var faster = Find<Button>(window, "FasterRefresh");
+            var slower = Find<Button>(window, "SlowerRefresh");
+            Assert.Matches(@"^\d{2}:\d{2}:\d{2}$", Find<TextBlock>(window, "Clock").Text!);
+            Assert.Equal("1 s", label.Text);
+            Click(faster);
+            Assert.False(faster.IsEnabled);
+            Click(faster);
+            Assert.Equal("500 ms", label.Text);
+            foreach (var expected in new[] { "1 s", "2 s", "5 s" })
+            {
+                Click(slower);
+                Assert.Equal(expected, label.Text);
+            }
+            Assert.False(slower.IsEnabled);
+            Click(slower);
+            Assert.Equal("5 s", label.Text);
+            Assert.Equal([.5, 1, 2, 5], changes.Select(change => change.TotalSeconds));
         }
         finally
         {

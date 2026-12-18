@@ -96,7 +96,9 @@ internal static class MacOSMemory
         var cached = ((ulong)vm.External + vm.Purgeable) * pageSize.Value;
         // Available is the rest of physical memory, including reclaimable cache.
         var available = total - Math.Min(total ?? used, used);
-        return new MemoryReading(used, total, swap?.Used, swap?.Total, available, cached);
+        // XNU includes speculative cache pages in its free count.
+        var free = (vm.Free - Math.Min(vm.Free, vm.Speculative)) * pageSize.Value;
+        return new MemoryReading(used, total, swap?.Used, swap?.Total, available, cached, free);
     }
 }
 
@@ -104,8 +106,10 @@ internal static class MacOSMemory
 [StructLayout(LayoutKind.Explicit, Size = 152)]
 internal struct MacOSVmStatistics
 {
+    [FieldOffset(0)] public uint Free;
     [FieldOffset(12)] public uint Wired;
     [FieldOffset(88)] public uint Purgeable;
+    [FieldOffset(92)] public uint Speculative;
     [FieldOffset(128)] public uint Compressor;
     [FieldOffset(136)] public uint External;
     [FieldOffset(140)] public uint Internal;

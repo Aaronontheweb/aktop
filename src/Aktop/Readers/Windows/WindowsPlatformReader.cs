@@ -35,7 +35,11 @@ internal sealed partial class WindowsPlatformReader : IPlatformReader
             [
                 "Process I/O counts all file, device and network I/O, not only disk.",
                 "Owner shows n/a for some system processes without admin rights.",
-                "Disk busy time and swap use aren't shown: Windows doesn't report them in a comparable form.",
+                "Windows has no load average, so that row is hidden.",
+                "CPU temperatures show n/a because Windows has no standard unprivileged per-core API.",
+                "CPU speed shows n/a if Windows power information is unavailable.",
+                "Free memory and disk busy time show n/a if Windows performance counters are unavailable.",
+                "Swap shows n/a because Windows commit counters include memory that has never been paged out.",
                 "Network use per process needs extra rights, so aktop leaves it out."
             ]
         };

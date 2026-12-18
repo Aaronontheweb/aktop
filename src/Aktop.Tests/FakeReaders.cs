@@ -14,7 +14,14 @@ internal sealed class FakeReaders : IPlatformReader, ICpuReader, IMemoryReader, 
     public volatile Func<string, VolumeReadResult> Volume = _ => Gone.Instance;
     public volatile Func<int, ProcessReadResult> Process = _ => Gone.Instance;
 
-    public ReaderSet All => new(this, this, this, this, this, this);
+    public ReaderSet All
+    {
+        get
+        {
+            var unavailable = new UnavailableReaders();
+            return new(this, this, this, this, this, this, unavailable, unavailable, unavailable);
+        }
+    }
 
     PlatformInfo IPlatformReader.Read() => new("Test OS", "1.0", "X64", "Test CPU", 4, Start);
     CpuCounters ICpuReader.Read() => Cpu();

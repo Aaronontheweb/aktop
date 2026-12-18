@@ -8,7 +8,7 @@ internal sealed class LinuxMemoryReader : IMemoryReader
 
     public static MemoryReading Parse(string text)
     {
-        ulong? total = null, available = null, cached = null, swapTotal = null, swapFree = null;
+        ulong? total = null, available = null, cached = null, free = null, swapTotal = null, swapFree = null;
         foreach (var line in text.AsSpan().EnumerateLines())
         {
             var separator = line.IndexOf(':');
@@ -27,6 +27,9 @@ internal sealed class LinuxMemoryReader : IMemoryReader
                 case "Cached":
                     cached = ParseBytes(value);
                     break;
+                case "MemFree":
+                    free = ParseBytes(value);
+                    break;
                 case "SwapTotal":
                     swapTotal = ParseBytes(value);
                     break;
@@ -36,7 +39,7 @@ internal sealed class LinuxMemoryReader : IMemoryReader
             }
         }
 
-        return new MemoryReading(total - available, total, swapTotal - swapFree, swapTotal, available, cached);
+        return new MemoryReading(total - available, total, swapTotal - swapFree, swapTotal, available, cached, free);
     }
 
     private static ulong ParseBytes(ReadOnlySpan<char> value) =>
