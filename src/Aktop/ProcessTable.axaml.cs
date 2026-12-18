@@ -17,20 +17,24 @@ internal sealed partial class ProcessTable : UserControl
 {
     private readonly ObservableCollection<ProcessSlot> _slots = [];
     private readonly List<ProcessUsage> _sorted = [];
+    private readonly HashSet<ProcessKey> _collapsed = [];
     private readonly Comparison<ProcessUsage> _compare;
+    private readonly Func<ProcessUsage, bool> _matches;
     private readonly (ProcessColumn Column, Button Header, string Label)[] _headers;
     private ImmutableSortedDictionary<int, ProcessUsage>? _processes;
     private ImmutableDictionary<int, ImmutableList<HistoryPoint>>? _history;
-    private ProcessColumn _sort = ProcessColumn.Cpu;
-    private bool _descending = true;
+    private ImmutableArray<ProcessTreeRow> _treeRows = [];
+    private ProcessSort _sort = new(ProcessColumn.Cpu, Descending: true);
     private ProcessProfile _profile;
     private string _query = "";
+    private int _matchCount;
     private int _unavailable;
 
     public ProcessTable()
     {
         InitializeComponent();
-        _compare = Compare;
+        _compare = (a, b) => _sort.Compare(a, b);
+        _matches = Matches;
         _headers =
         [
             (ProcessColumn.Name, NameHeader, "Program"), (ProcessColumn.Pid, PidHeader, "PID"),
@@ -90,19 +94,33 @@ internal sealed partial class ProcessTable : UserControl
             if (sender != header)
                 continue;
 
-            _descending = _sort == column ? !_descending : column is not (ProcessColumn.Name or ProcessColumn.Owner);
-            _sort = column;
-            UpdateHeaders();
-            Refresh(sortNeeded: true);
+            SetSort(column == _sort.Column
+                ? _sort with { Descending = !_sort.Descending }
+                : new ProcessSort(column, DefaultsToDescending(column)));
             break;
         }
     }
 
+    private void OnReverse(object? sender, RoutedEventArgs e) => SetSort(_sort with { Descending = !_sort.Descending });
+
+    private void SetSort(ProcessSort sort)
+    {
+        _sort = sort;
+        UpdateHeaders();
+        Refresh(sortNeeded: true);
+    }
+
+    private static bool DefaultsToDescending(ProcessColumn column) =>
+        column is not (ProcessColumn.Name or ProcessColumn.Owner);
+
     private void UpdateHeaders()
     {
         foreach (var (column, header, label) in _headers)
-            header.Content = _sort == column ? label + (_descending ? " ↓" : " ↑") : label;
+            header.Content = _sort.Column == column ? label + (_sort.Descending ? " ↓" : " ↑") : label;
+        ReverseToggle.IsChecked = _sort.Descending != DefaultsToDescending(_sort.Column);
     }
+
+    private void OnTreeChanged(object? sender, RoutedEventArgs e) => Refresh(sortNeeded: true);
 
     private void OnFilterChanged(object? sender, TextChangedEventArgs e)
     {
@@ -143,6 +161,13 @@ internal sealed partial class ProcessTable : UserControl
             return;
 
         var current = Rows.SelectedIndex;
+        if (TreeToggle.IsChecked == true && current >= 0 && e.Key is Key.Left or Key.Right)
+        {
+            SetCollapsed(current, e.Key == Key.Left);
+            e.Handled = true;
+            return;
+        }
+
         var target = e.Key switch
         {
             Key.Up => current - 1,
@@ -162,6 +187,41 @@ internal sealed partial class ProcessTable : UserControl
         Rows.ScrollIntoView(Rows.SelectedIndex);
     }
 
+    private void OnDisclosure(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button button && button.FindAncestorOfType<ProcessCells>()?.DataContext is ProcessSlot slot)
+        {
+            SetCollapsed(_slots.IndexOf(slot), !slot.Branch.IsCollapsed);
+            Rows.Focus();
+        }
+    }
+
+    private void SetCollapsed(int index, bool collapsed)
+    {
+        // Search keeps the paths to matches open.
+        if (_query.Length != 0 || index < 0 || index >= _treeRows.Length)
+            return;
+        var row = _treeRows[index];
+        if (!row.HasChildren || row.IsCollapsed == collapsed)
+            return;
+
+        if (collapsed)
+            _collapsed.Add(row.Key);
+        else
+            _collapsed.Remove(row.Key);
+
+        var selected = Rows.SelectedIndex;
+        var hidesSelection = false;
+        if (collapsed)
+        {
+            for (var i = index + 1; i <= selected && _treeRows[i].Depth > row.Depth; i++)
+                hidesSelection = i == selected;
+        }
+        Refresh(sortNeeded: true, hidesSelection ? row.Key : null);
+        if (hidesSelection)
+            Rows.ScrollIntoView(Rows.SelectedIndex);
+    }
+
     private int PageSize()
     {
         var viewport = Rows.FindDescendantOfType<ScrollViewer>()?.Viewport.Height ?? Rows.Bounds.Height;
@@ -176,31 +236,47 @@ internal sealed partial class ProcessTable : UserControl
 
         ProcessCount.Text = Rows.SelectedIndex >= 0
             ? $"{Rows.SelectedIndex + 1:N0} of {_slots.Count:N0}"
-            : _query.Length == 0 ? $"{_processes.Count:N0}" : $"{_slots.Count:N0} matching of {_processes.Count:N0}";
+            : _query.Length == 0 ? $"{_processes.Count:N0}" : $"{_matchCount:N0} matching of {_processes.Count:N0}";
     }
 
-    private void Refresh(bool sortNeeded)
+    private void Refresh(bool sortNeeded, ProcessKey? selection = null)
     {
         if (_processes is null)
             return;
 
+        var tree = TreeToggle.IsChecked == true;
         if (sortNeeded)
         {
             _sorted.Clear();
-            foreach (var process in _processes.Values)
+            if (tree)
             {
-                if (_query.Length == 0 || Matches(process.Name) || Matches(process.Owner) ||
-                    Matches(process.Pid.ToString()) || Matches(process.CommandLine))
-                    _sorted.Add(process);
+                if (_collapsed.Count > 0)
+                    _collapsed.RemoveWhere(KeyIsGone);
+                _treeRows = ProcessTree.Build(_processes, _sort, _query.Length == 0 ? null : _matches, _collapsed);
+                _matchCount = _query.Length == 0 ? _processes.Count : _treeRows.Count(row => !row.ShownForContext);
             }
-            _sorted.Sort(_compare);
+            else
+            {
+                _treeRows = [];
+                foreach (var process in _processes.Values)
+                {
+                    if (_query.Length == 0 || Matches(process))
+                        _sorted.Add(process);
+                }
+                _sorted.Sort(_compare);
+                _matchCount = _sorted.Count;
+            }
         }
 
+        var count = tree ? _treeRows.Length : _sorted.Count;
         var peak = 1d;
-        var peakRows = Math.Min(60, _sorted.Count);
+        var peakRows = Math.Min(60, count);
         for (var i = 0; i < peakRows; i++)
         {
-            if (_history?.GetValueOrDefault(_sorted[i].Pid) is not { } series)
+            if (tree && _treeRows[i].IsCollapsed)
+                continue;
+            var pid = tree ? _treeRows[i].Process.Pid : _sorted[i].Pid;
+            if (_history?.GetValueOrDefault(pid) is not { } series)
                 continue;
             foreach (var point in series)
                 peak = Math.Max(peak, point.Value ?? 0);
@@ -208,18 +284,23 @@ internal sealed partial class ProcessTable : UserControl
 
         // Keep a stable collection of row slots. Avalonia only binds the realized containers and
         // changing a slot preserves the scroll offset even as the processes exchange ranks.
-        var selected = (Rows.SelectedItem as ProcessSlot)?.Identity;
+        var selected = selection ?? (Rows.SelectedItem as ProcessSlot)?.Identity;
         var selectedIndex = -1;
-        for (var i = 0; i < _sorted.Count; i++)
+        for (var i = 0; i < count; i++)
         {
-            var process = _sorted[i];
-            if (selected == (process.Pid, process.StartTime))
+            var process = tree ? _treeRows[i].Process : _sorted[i];
+            if (selected == new ProcessKey(process.Pid, process.StartTime))
                 selectedIndex = i;
             if (i == _slots.Count)
                 _slots.Add(new ProcessSlot(_profile));
-            _slots[i].Set(process, _history?.GetValueOrDefault(process.Pid), peak);
+            var slot = _slots[i];
+            var history = _history?.GetValueOrDefault(process.Pid);
+            if (tree)
+                slot.Set(_treeRows[i], history, peak, canToggle: _query.Length == 0);
+            else
+                slot.Set(process, history, peak);
         }
-        while (_slots.Count > _sorted.Count)
+        while (_slots.Count > count)
             _slots.RemoveAt(_slots.Count - 1);
 
         Rows.SelectedIndex = selectedIndex;
@@ -227,31 +308,13 @@ internal sealed partial class ProcessTable : UserControl
         Empty.IsVisible = _slots.Count == 0 && _query.Length > 0;
     }
 
+    private bool KeyIsGone(ProcessKey key) =>
+        !_processes!.TryGetValue(key.Pid, out var process) || process.StartTime != key.StartTime;
+
+    private bool Matches(ProcessUsage process) =>
+        Matches(process.Name) || Matches(process.Owner) || Matches(process.Pid.ToString()) || Matches(process.CommandLine);
+
     private bool Matches(string? value) => value?.Contains(_query, StringComparison.OrdinalIgnoreCase) == true;
-
-    private int Compare(ProcessUsage a, ProcessUsage b)
-    {
-        var result = _sort switch
-        {
-            ProcessColumn.Name => CompareNames(a.Name, b.Name),
-            ProcessColumn.Pid => Directed(a.Pid.CompareTo(b.Pid)),
-            ProcessColumn.Owner => CompareNames(a.Owner, b.Owner),
-            ProcessColumn.Cpu => CompareValues(a.CpuPercent, b.CpuPercent),
-            ProcessColumn.Memory => CompareValues(a.MemoryBytes, b.MemoryBytes),
-            ProcessColumn.Io => CompareValues(Display.Io(a), Display.Io(b)),
-            ProcessColumn.Threads => CompareValues(a.ThreadCount, b.ThreadCount),
-            _ => throw new ArgumentOutOfRangeException(nameof(_sort))
-        };
-        return result == 0 ? a.Pid.CompareTo(b.Pid) : result;
-    }
-
-    private int CompareNames(string? a, string? b) =>
-        a is null ? b is null ? 0 : 1 : b is null ? -1 : Directed(StringComparer.OrdinalIgnoreCase.Compare(a, b));
-
-    private int CompareValues<T>(T? a, T? b) where T : struct, IComparable<T> =>
-        a is null ? b is null ? 0 : 1 : b is null ? -1 : Directed(a.Value.CompareTo(b.Value));
-
-    private int Directed(int compare) => _descending ? -Math.Sign(compare) : compare;
 }
 
 internal sealed class ProcessSlot(ProcessProfile profile) : INotifyPropertyChanged
@@ -261,6 +324,8 @@ internal sealed class ProcessSlot(ProcessProfile profile) : INotifyPropertyChang
 
     private ProcessUsage? _process;
     private ImmutableList<HistoryPoint>? _history;
+    private ProcessTotals? _totals;
+    private ProcessBranch? _branch;
     private double _peak;
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -269,36 +334,100 @@ internal sealed class ProcessSlot(ProcessProfile profile) : INotifyPropertyChang
     public string Owner => _process?.Owner ?? "n/a";
     public int Pid => _process?.Pid ?? 0;
     public string? CommandLine => _process?.CommandLine;
-    public (int Pid, DateTimeOffset? StartTime)? Identity => _process is { } process
-        ? (process.Pid, process.StartTime)
+    public ProcessKey? Identity => _process is { } process
+        ? new ProcessKey(process.Pid, process.StartTime)
         : null;
-    public string Cpu => Display.MillicoreText(Display.Millicores(_process?.CpuPercent));
+    public ProcessBranch Branch => _branch ??= new();
+    public string? ProgramTip => _branch is { HiddenChildren: > 0 } branch
+        ? $"Values include {branch.HiddenChildren:N0} child {(branch.HiddenChildren == 1 ? "process" : "processes")}.\n{CommandLine}".TrimEnd()
+        : CommandLine;
+    public string Cpu => Display.MillicoreText(Display.Millicores(_totals?.CpuPercent ?? _process?.CpuPercent));
     public double Opacity { get; private set; } = 1;
-    public string Memory => Display.Bytes(_process?.MemoryBytes);
-    public string Io => _process is { } process ? Display.Rate(Display.Io(process)) : "n/a";
+    public string Memory => Display.Bytes(_totals?.MemoryBytes ?? _process?.MemoryBytes);
+    public string Io => Display.Rate(_totals is { } totals
+        ? Display.Io(totals.ReadPerSecond, totals.WrittenPerSecond)
+        : Display.Io(_process?.ReadPerSecond, _process?.WrittenPerSecond));
     public string Threads => Display.Count(_process?.ThreadCount);
     public SparkSeries? Spark => _history is null || _process?.CpuPercent is null ? null : new(_history, _peak);
 
     public void Set(ProcessUsage process, ImmutableList<HistoryPoint>? history, double peak)
     {
-        if (_process == process && ReferenceEquals(_history, history) && _peak == peak)
+        var wasInTree = _branch?.IsInTree == true;
+        var processChanged = _process != process;
+        if (!processChanged && ReferenceEquals(_history, history) && _peak == peak && !wasInTree)
             return;
 
-        if (_process != process)
+        if (processChanged || wasInTree)
+            Opacity = RowOpacity(process.CpuPercent, process.ReadPerSecond, process.WrittenPerSecond);
+        if (wasInTree)
         {
-            Opacity = Display.Millicores(process.CpuPercent) is { } cpu && Math.Round(cpu) == 0 &&
-                process.ReadPerSecond == 0 && process.WrittenPerSecond == 0 ? .45 : 1;
-            _process = process;
+            Branch.Set(default);
+            _totals = null;
         }
+        Update(process, history, peak);
+    }
+
+    public void Set(ProcessTreeRow row, ImmutableList<HistoryPoint>? history, double peak, bool canToggle)
+    {
+        var branch = new ProcessBranchState(row.Depth, row.HasChildren, canToggle, row.IsCollapsed ? row.DescendantCount : 0);
+        var totals = row.IsCollapsed ? row.Totals : (ProcessTotals?)null;
+        if (row.IsCollapsed)
+            history = null;
+        var process = row.Process;
+        var opacity = row.ShownForContext ? .45 : RowOpacity(totals?.CpuPercent ?? process.CpuPercent,
+            totals?.ReadPerSecond ?? process.ReadPerSecond, totals?.WrittenPerSecond ?? process.WrittenPerSecond);
+        if (_process == process && ReferenceEquals(_history, history) && _peak == peak &&
+            Branch.State == branch && _totals == totals && Opacity == opacity)
+            return;
+
+        Branch.Set(branch);
+        _totals = totals;
+        Opacity = opacity;
+        Update(process, history, peak);
+    }
+
+    private void Update(ProcessUsage process, ImmutableList<HistoryPoint>? history, double peak)
+    {
+        _process = process;
         _history = history;
         _peak = peak;
         PropertyChanged?.Invoke(this, AllProperties);
     }
 
+    private static double RowOpacity(double? cpuPercent, double? read, double? written) =>
+        Display.Millicores(cpuPercent) is { } cpu && Math.Round(cpu) == 0 && read == 0 && written == 0 ? .45 : 1;
+
     public void SetProfile(ProcessProfile profile)
     {
         Profile = profile;
         PropertyChanged?.Invoke(this, ProfileProperty);
+    }
+}
+
+internal readonly record struct ProcessBranchState(int? Depth, bool HasChildren, bool CanToggle, int HiddenChildren);
+
+internal sealed class ProcessBranch : INotifyPropertyChanged
+{
+    private static readonly PropertyChangedEventArgs AllProperties = new(null);
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public ProcessBranchState State { get; private set; }
+    public bool IsInTree => State.Depth.HasValue;
+    public Thickness Indent => new(Math.Min(State.Depth ?? 0, 3) * 14, 0, 0, 0);
+    public bool HasChildren => State.HasChildren;
+    public bool CanToggle => State.CanToggle;
+    public int HiddenChildren => State.HiddenChildren;
+    public bool IsCollapsed => HiddenChildren > 0;
+    public string Disclosure => IsCollapsed ? "▸" : "▾";
+    public string DisclosureLabel => IsCollapsed ? "Expand child processes" : "Collapse child processes";
+    public string? CollapsedCount => IsCollapsed ? $"+{HiddenChildren:N0}" : null;
+
+    public void Set(ProcessBranchState state)
+    {
+        if (State == state)
+            return;
+        State = state;
+        PropertyChanged?.Invoke(this, AllProperties);
     }
 }
 

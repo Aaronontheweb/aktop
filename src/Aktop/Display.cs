@@ -19,10 +19,12 @@ internal static class Display
     public static string Celsius(double? celsius) => celsius is { } value ? $"{value:F0} °C" : "n/a";
     public static double? Fraction(ulong? part, ulong? total) => total > 0 ? (double?)part / total : null;
 
-    public static double? Io(ProcessUsage process) => (process.ReadPerSecond, process.WrittenPerSecond) switch
+    public static double? Io(ProcessUsage process) => Io(process.ReadPerSecond, process.WrittenPerSecond);
+
+    public static double? Io(double? read, double? written) => (read, written) switch
     {
         (null, null) => null,
-        var (read, write) => (read ?? 0) + (write ?? 0)
+        _ => (read ?? 0) + (written ?? 0)
     };
 
     public static string RateNumber(double? value, double scale) =>

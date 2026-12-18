@@ -3,6 +3,20 @@
              xmlns:local="using:Aktop"
              x:Class="Aktop.ProcessTable" x:DataType="local:ProcessTable">
   <UserControl.Styles>
+    <Style Selector="ToggleButton.process-option">
+      <Setter Property="Height" Value="34" />
+      <Setter Property="Padding" Value="8,0" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Background" Value="#0b1a20" />
+      <Setter Property="BorderBrush" Value="#56737e" />
+      <Setter Property="Foreground" Value="#a9bec5" />
+    </Style>
+    <Style Selector="ToggleButton.process-option:checked /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#21404a" />
+      <Setter Property="BorderBrush" Value="#ffab73" />
+      <Setter Property="Foreground" Value="#edf4f4" />
+    </Style>
     <Style Selector="Button.column">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
@@ -33,15 +47,19 @@
     </Style>
   </UserControl.Styles>
   <Grid RowDefinitions="Auto,Auto,Auto,*">
-    <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,4">
-      <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="0,0,0,4">
+      <WrapPanel Orientation="Horizontal" ItemSpacing="9" VerticalAlignment="Center">
         <TextBlock Classes="heading" Text="Processes" />
         <TextBlock x:Name="ProcessCount" Classes="secondary" VerticalAlignment="Center" />
+      </WrapPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
+        <ToggleButton x:Name="TreeToggle" Classes="process-option" Content="Tree" IsCheckedChanged="OnTreeChanged" />
+        <ToggleButton x:Name="ReverseToggle" Classes="process-option" Content="Reverse" Click="OnReverse" />
+        <TextBox x:Name="Filter" Classes="clearButton" PlaceholderText="Filter processes"
+                 AutomationProperties.Name="Filter processes" TextChanged="OnFilterChanged"
+                 MinWidth="136" MaxWidth="190" Height="34" CornerRadius="6"
+                 Padding="10,6" Background="#0b1a20" BorderBrush="#56737e" />
       </StackPanel>
-      <TextBox x:Name="Filter" Classes="clearButton" Grid.Column="1" PlaceholderText="Filter processes"
-               AutomationProperties.Name="Filter processes" TextChanged="OnFilterChanged"
-               HorizontalAlignment="Right" MinWidth="136" MaxWidth="190" Height="34" CornerRadius="6"
-               Padding="10,6" Background="#0b1a20" BorderBrush="#56737e" />
     </Grid>
     <StackPanel x:Name="NoticeRow" Grid.Row="1" IsVisible="False" Margin="0,2,0,4" Spacing="2">
       <TextBlock x:Name="Notice" Classes="secondary" TextWrapping="Wrap" />
@@ -70,9 +88,24 @@
       </ListBox.ItemsPanel>
       <ListBox.ItemTemplate>
         <DataTemplate x:DataType="local:ProcessSlot">
-          <local:ProcessCells Height="30" Profile="{Binding Profile}" Opacity="{Binding Opacity}">
-            <TextBlock x:Name="ProgramCell" Classes="cell" Text="{Binding Name}" ToolTip.Tip="{Binding CommandLine}"
-                       FontWeight="SemiBold" Margin="0,0,4,0" TextAlignment="Left" />
+          <local:ProcessCells x:Name="Cells" Height="30" Profile="{Binding Profile}" Opacity="{Binding Opacity}">
+            <Grid ColumnDefinitions="Auto,*,Auto" x:DataType="local:ProcessBranch"
+                  DataContext="{Binding Branch, Mode=OneTime}" Margin="{Binding Indent}">
+              <Panel Width="14" IsVisible="{Binding IsInTree}">
+                <Button x:Name="Disclosure" Width="14" Height="24" Padding="0" BorderThickness="0"
+                        Background="Transparent" Foreground="#a9bec5" HorizontalContentAlignment="Center"
+                        VerticalContentAlignment="Center" Focusable="False" Cursor="Hand"
+                        Content="{Binding Disclosure}" IsVisible="{Binding HasChildren}"
+                        IsEnabled="{Binding CanToggle}" AutomationProperties.Name="{Binding DisclosureLabel}"
+                        Click="OnDisclosure" />
+              </Panel>
+              <TextBlock x:Name="ProgramCell" Grid.Column="1" Classes="cell"
+                         Text="{Binding #Cells.((local:ProcessSlot)DataContext).Name}"
+                         ToolTip.Tip="{Binding #Cells.((local:ProcessSlot)DataContext).ProgramTip}"
+                         FontWeight="SemiBold" Margin="0,0,4,0" TextAlignment="Left" />
+              <TextBlock x:Name="CollapsedCount" Grid.Column="2" Classes="cell secondary" Text="{Binding CollapsedCount}"
+                         IsVisible="{Binding IsCollapsed}" ToolTip.Tip="{Binding #ProgramCell.(ToolTip.Tip)}" />
+            </Grid>
             <TextBlock Classes="cell secondary" Grid.Column="1" Text="{Binding Pid}" />
             <TextBlock Classes="cell secondary" Grid.Column="2" Text="{Binding Owner}" TextAlignment="Left" />
             <Grid Grid.Column="3" ColumnDefinitions="*,64" ColumnSpacing="5">
@@ -83,7 +116,7 @@
             <TextBlock Classes="cell" Grid.Column="5" Text="{Binding Io}" />
             <TextBlock Classes="cell secondary" Grid.Column="6" Text="{Binding Threads}" />
             <TextBlock x:Name="CommandCell" Classes="cell secondary" Grid.Column="7" Text="{Binding CommandLine}"
-                       TextAlignment="Left" MaxLines="1" />
+                       TextAlignment="Left" MaxLines="1" ToolTip.Tip="{Binding CommandLine}" />
           </local:ProcessCells>
         </DataTemplate>
       </ListBox.ItemTemplate>

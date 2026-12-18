@@ -4,6 +4,7 @@ using Aktop.Actors;
 using Aktop.Readers;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
@@ -529,6 +530,7 @@ public sealed partial class DashboardWindowSpecs
         try
         {
             window.Apply(ExampleFrame.Create());
+            Find<ToggleButton>(Find<ProcessTable>(window, "ProcessPanel"), "TreeToggle").IsChecked = true;
             if (width < 900)
             {
                 Dispatcher.UIThread.RunJobs();
@@ -554,7 +556,7 @@ public sealed partial class DashboardWindowSpecs
             }
             var destination = Path.Combine(AppContext.BaseDirectory, "dashboard-screenshots");
             Directory.CreateDirectory(destination);
-            image.Save(Path.Combine(destination, $"headless-{width}x{height}.png"), PngBitmapEncoderOptions.Default);
+            image.Save(Path.Combine(destination, $"tree-headless-{width}x{height}.png"), PngBitmapEncoderOptions.Default);
         }
         finally
         {

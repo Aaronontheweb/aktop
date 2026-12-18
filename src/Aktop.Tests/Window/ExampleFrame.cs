@@ -15,14 +15,23 @@ internal static class ExampleFrame
         var random = new Random(11);
         var state = DashboardState.Empty;
         var coreUse = new double[coreCount];
-        string[] names = ["dotnet", "rider", "firefox", "postgres", "gnome-shell", "code", "dockerd",
-            "slack", "node", "containerd", "pipewire", "Xwayland", "redis-server", "nginx"];
-        string[] commands = ["dotnet run --project src/Aktop", "/opt/rider/bin/rider /work/aktop",
-            "firefox --new-window", "/usr/bin/postgres -D /var/lib/postgresql/data",
-            "gnome-shell --wayland", "/usr/share/code/code --type=renderer", "/usr/bin/dockerd -H fd://",
-            "/usr/lib/slack/slack --ozone-platform=wayland", "/usr/bin/node server.js", "/usr/bin/containerd",
-            "/usr/bin/pipewire", "/usr/bin/Xwayland :0 -rootless", "/usr/bin/redis-server 127.0.0.1:6379",
-            "nginx: worker process"];
+        (string Name, string Owner, string Command, int Parent)[] programs =
+        [
+            ("systemd", "root", "/usr/lib/systemd/systemd", -1),
+            ("systemd", "dev", "/usr/lib/systemd/systemd --user", 0),
+            ("firefox", "dev", "/usr/bin/firefox --new-window", 1),
+            ("Web Content", "dev", "/usr/lib/firefox/firefox -contentproc -childID 1", 2),
+            ("Web Content", "dev", "/usr/lib/firefox/firefox -contentproc -childID 2", 2),
+            ("rider", "dev", "/opt/rider/bin/rider /work/aktop", 1),
+            ("dotnet", "dev", "dotnet run --project src/Aktop", 5),
+            ("gnome-shell", "dev", "gnome-shell --wayland", 1),
+            ("Xwayland", "dev", "/usr/bin/Xwayland :0 -rootless", 7),
+            ("pipewire", "dev", "/usr/bin/pipewire", 1),
+            ("postgres", "postgres", "/usr/bin/postgres -D /var/lib/postgresql/data", 0),
+            ("dockerd", "root", "/usr/bin/dockerd -H fd://", 0),
+            ("containerd", "root", "/usr/bin/containerd", 0),
+            ("redis-server", "redis", "/usr/bin/redis-server 127.0.0.1:6379", 0)
+        ];
         for (var second = 0; second <= 60; second++)
         {
             var timestamp = second * Stopwatch.Frequency;
@@ -53,16 +62,21 @@ internal static class ExampleFrame
                 continue;
             for (var i = 0; i < 388; i++)
             {
-                var active = i < names.Length;
-                var pid = i == 0 ? 2417 : 800 + i * 83;
-                var owner = i switch { 3 => "postgres", 6 or 9 => "root", < 14 => "dev", _ => "root" };
-                var cpu = active ? 10 * Math.Pow(.78, i) * (.7 + random.NextDouble() * .6) : 0;
-                var bytes = active ? (ulong)((1.9 + random.NextDouble()) * Math.Pow(.83, i) * Gb) : 5 * Mb;
-                state = state.Record(new ProcessUsage(pid, DateTimeOffset.UnixEpoch,
-                    active ? names[i] : $"kworker/{i % 12}:{i % 5}", owner, active ? 6 + (14 - i) * 2 : 2,
-                    bytes, cpu, owner == "dev" ? 5 * Mb * Math.Pow(.72, i) : null, owner == "dev" ? 1 * Mb : null,
-                    active ? commands[i] : null),
-                    timestamp);
+                if (i < programs.Length)
+                {
+                    var (name, owner, command, parent) = programs[i];
+                    var cpu = 10 * Math.Pow(.78, i) * (.7 + random.NextDouble() * .6);
+                    var bytes = (ulong)((1.9 + random.NextDouble()) * Math.Pow(.83, i) * Gb);
+                    state = state.Record(new ProcessUsage(Pid(i), DateTimeOffset.UnixEpoch.AddSeconds(i),
+                        name, owner, 6 + (14 - i) * 2, i < 2 ? 12 * Mb : bytes, i == 0 ? .2 : cpu,
+                        owner == "dev" ? 5 * Mb * Math.Pow(.72, i) : null, owner == "dev" ? 1 * Mb : null,
+                        command, parent < 0 ? 0 : Pid(parent)), timestamp);
+                }
+                else
+                {
+                    state = state.Record(new ProcessUsage(Pid(i), DateTimeOffset.UnixEpoch, $"kworker/{i % 12}:{i % 5}",
+                        "root", 2, 5 * Mb, 0, null, null), timestamp);
+                }
             }
         }
         var now = 60 * Stopwatch.Frequency;
@@ -72,4 +86,6 @@ internal static class ExampleFrame
                 Enumerable.Range(0, coreUse.Length).ToImmutableDictionary(i => i.ToString(), i => 42 + coreUse[i] * .32), 65)), now)
             .TakeFrame(now).Frame;
     }
+
+    private static int Pid(int index) => index == 0 ? 1 : 800 + index * 83;
 }
