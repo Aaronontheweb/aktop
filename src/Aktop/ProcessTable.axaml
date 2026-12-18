@@ -73,7 +73,7 @@
         <Button x:Name="PidHeader" Classes="column" Grid.Column="1" Click="OnSort" />
         <Button x:Name="OwnerHeader" Classes="column" Grid.Column="2" HorizontalAlignment="Left" Click="OnSort" />
         <Button x:Name="CpuHeader" Classes="column" Grid.Column="3" Click="OnSort"
-                ToolTip.Tip="CPU time in millicores: 1000m is one core fully busy." />
+                ToolTip.Tip="Share of the whole machine's CPU: 100% means every core is busy. Hover a value to see it in millicores." />
         <Button x:Name="MemoryHeader" Classes="column" Grid.Column="4" Click="OnSort" />
         <Button x:Name="IoHeader" Classes="column" Grid.Column="5" Click="OnSort" />
         <Button x:Name="ThreadsHeader" Classes="column" Grid.Column="6" Click="OnSort" />
@@ -112,7 +112,7 @@
             <TextBlock Classes="cell secondary" Grid.Column="2" Text="{Binding Owner}" TextAlignment="Left" />
             <Grid Grid.Column="3" ColumnDefinitions="*,64" ColumnSpacing="5">
               <local:HistoryGraph Kind="Spark" Spark="{Binding Spark}" Height="22" IsHitTestVisible="False" />
-              <TextBlock Classes="cell" Grid.Column="1" Text="{Binding Cpu}" />
+              <TextBlock Classes="cell" Grid.Column="1" Text="{Binding Cpu}" ToolTip.Tip="{Binding CpuTip}" />
             </Grid>
             <TextBlock Classes="cell" Grid.Column="4" Text="{Binding Memory}" />
             <TextBlock Classes="cell" Grid.Column="5" Text="{Binding Io}" />

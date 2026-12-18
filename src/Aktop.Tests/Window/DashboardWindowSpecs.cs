@@ -250,7 +250,7 @@ public sealed partial class DashboardWindowSpecs
     [InlineData(1800, true)]
     [InlineData(1360, false)]
     [InlineData(760, false)]
-    public void Process_cells_show_millicores_and_commands_for_the_available_width(int width, bool showCommand)
+    public void Process_cells_show_machine_share_and_commands_for_the_available_width(int width, bool showCommand)
     {
         var window = Open(width, 1260, Machine with { LogicalCores = 8 });
         try
@@ -262,17 +262,18 @@ public sealed partial class DashboardWindowSpecs
             using var image = window.CaptureRenderedFrame();
 
             Assert.Equal("19%", Find<TextBlock>(window, "CpuTotal").Text);
-            Assert.Equal($"{1520:N0}m of {8000:N0}m", Find<TextBlock>(window, "CpuCapacity").Text);
+            Assert.Equal($"{1520:N0}m of {8000:N0}m in use (1000m is one core)", ToolTip.GetTip(Find<TextBlock>(window, "CpuTotal")));
             Assert.Equal("Program", Find<Button>(table, "NameHeader").Content);
             Assert.Equal(showCommand, Find<TextBlock>(table, "CommandHeader").IsVisible);
-            Assert.Equal("CPU time in millicores: 1000m is one core fully busy.",
+            Assert.Equal("Share of the whole machine's CPU: 100% means every core is busy. Hover a value to see it in millicores.",
                 ToolTip.GetTip(Find<Button>(table, "CpuHeader")));
 
             var rows = Find<ListBox>(table, "Rows");
             var row = Assert.IsType<ListBoxItem>(rows.ContainerFromIndex(0));
             var program = row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "ProgramCell");
             var command = row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "CommandCell");
-            var cpu = row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == $"{32000:N0}m");
+            var cpu = row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == $"{400:F1}%");
+            Assert.Equal($"{32000:N0}m (1000m is one core fully busy)", ToolTip.GetTip(cpu));
             Assert.True(cpu.TextLayout.Width <= cpu.Bounds.Width);
             Assert.Equal("Zebra", program.Text);
             Assert.Equal(SampleProcesses[0].CommandLine, ToolTip.GetTip(program));

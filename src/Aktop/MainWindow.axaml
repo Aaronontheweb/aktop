@@ -132,7 +132,6 @@
               <local:HistoryGraph x:Name="CpuGraph" Kind="Cpu" Grid.Column="1" AutomationProperties.Name="Total CPU history" />
               <TextBlock x:Name="CpuTotal" Grid.Column="2" FontWeight="SemiBold" VerticalAlignment="Bottom" Text="n/a" />
               <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,2,0,0">
-                <TextBlock x:Name="CpuCapacity" Classes="small" TextWrapping="Wrap" />
                 <TextBlock x:Name="CpuLoad" Classes="small" TextWrapping="Wrap" IsVisible="False"
                            AutomationProperties.Name="Load average, 1, 5 and 15 minutes" />
               </StackPanel>
