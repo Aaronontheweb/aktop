@@ -64,7 +64,7 @@ internal sealed partial class LinuxProcessReader : IProcessReader
 
         return new ProcessCounters(Stopwatch.GetElapsedTime(0),
             _bootTime + counters.SinceBoot, counters.Name, owner, counters.Threads,
-            counters.CpuTime, counters.RssBytes, read, written, commandLine);
+            counters.CpuTime, counters.RssBytes, read, written, commandLine, counters.ParentPid);
     }
 
     internal static string? ParseCommandLine(string? text)

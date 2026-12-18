@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using Aktop.Readers;
 using Xunit;
 
@@ -8,6 +10,27 @@ public sealed class MacOSLiveSpecs(ITestOutputHelper output)
     [MacOSFact]
     public void Current_process_command_line_is_readable() =>
         LiveProcessCommandLine.Check(output, systemPid: 1);
+
+    [MacOSFact]
+    public async Task Current_process_parent_matches_ps()
+    {
+        var pid = Environment.ProcessId;
+        var start = new ProcessStartInfo("/bin/ps")
+        {
+            RedirectStandardOutput = true,
+            ArgumentList = { "-o", "ppid=", "-p", pid.ToString(CultureInfo.InvariantCulture) }
+        };
+        using var ps = Process.Start(start);
+        Assert.NotNull(ps);
+        var result = await ps.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await ps.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(0, ps.ExitCode);
+
+        var parent = int.Parse(result, CultureInfo.InvariantCulture);
+        var actual = ReadPresent(ReaderSet.Select().Processes, pid).ParentPid;
+        output.WriteLine($"PID {pid} parent = {actual}, ps parent = {parent}");
+        Assert.Equal(parent, actual);
+    }
 
     [MacOSFact]
     public void Platform_reports_the_product_version_and_hardware()

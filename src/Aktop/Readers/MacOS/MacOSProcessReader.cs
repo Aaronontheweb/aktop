@@ -100,7 +100,8 @@ internal sealed unsafe partial class MacOSProcessReader : IProcessReader
         var owner = identity is { } process ? ReadOwner(process.Uid) : null;
         var cpuTime = taskInfo is { } times ? _clock.Value.Convert(times.UserTime, times.SystemTime) : (TimeSpan?)null;
         return new ProcessCounters(timestamp, identity?.StartTime, identity?.Name, owner,
-            taskInfo?.ThreadCount, cpuTime, taskInfo?.ResidentBytes, io?.ReadBytes, io?.WrittenBytes, latestSize.HasValue ? commandLine : null);
+            taskInfo?.ThreadCount, cpuTime, taskInfo?.ResidentBytes, io?.ReadBytes, io?.WrittenBytes, latestSize.HasValue ? commandLine : null,
+            identity?.ParentPid);
     }
 
     private static string? ReadCommandLine(int pid)
@@ -216,7 +217,7 @@ internal static class MacOSProcessArguments
     }
 }
 
-internal readonly record struct MacOSProcessIdentity(string Name, uint Uid, DateTimeOffset StartTime)
+internal readonly record struct MacOSProcessIdentity(string Name, uint Uid, DateTimeOffset StartTime, int ParentPid)
 {
     // kinfo_proc in sys/sysctl.h, extern_proc in sys/proc.h and timeval in sys/_types/_timeval.h.
     public const int Size = 648;
@@ -226,7 +227,8 @@ internal readonly record struct MacOSProcessIdentity(string Name, uint Uid, Date
         var start = ReadStartTime(bytes);
         var name = MacOSUtf8.ReadString(bytes.Slice(243, 17)); // kp_proc.p_comm
         var uid = BinaryPrimitives.ReadUInt32LittleEndian(bytes[392..]); // kp_eproc.e_pcred.p_ruid
-        return new MacOSProcessIdentity(name, uid, start);
+        var parent = BinaryPrimitives.ReadInt32LittleEndian(bytes[560..]); // kp_eproc.e_ppid
+        return new MacOSProcessIdentity(name, uid, start, parent);
     }
 
     public static DateTimeOffset ReadStartTime(ReadOnlySpan<byte> bytes)

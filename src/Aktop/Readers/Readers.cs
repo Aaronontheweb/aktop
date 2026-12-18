@@ -87,7 +87,7 @@ internal sealed record VolumeCounters(
 
 internal sealed record ProcessCounters(
     TimeSpan Timestamp, DateTimeOffset? StartTime, string? Name, string? Owner, int? ThreadCount,
-    TimeSpan? CpuTime, ulong? MemoryBytes, ulong? ReadBytes, ulong? WrittenBytes, string? CommandLine = null);
+    TimeSpan? CpuTime, ulong? MemoryBytes, ulong? ReadBytes, ulong? WrittenBytes, string? CommandLine = null, int? ParentPid = null);
 
 internal sealed record PlatformInfo(
     string? OsName, string? KernelVersion, string Architecture, string? CpuModel, int LogicalCores,

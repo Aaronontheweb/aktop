@@ -67,9 +67,10 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
     [Fact]
     public async Task An_exiting_process_stops_itself_and_its_row_is_removed()
     {
-        _readers.Process = _ => FakeReaders.ProcessSample(1, FakeReaders.Start, "worker", 0);
+        _readers.Process = _ => FakeReaders.ProcessSample(1, FakeReaders.Start, "worker", 0) with { ParentPid = 7 };
         _readers.ProcessList = () => [42];
-        await NextFrame(frame => frame.Processes.Values.Any(row => row.Pid == 42));
+        var frame = await NextFrame(frame => frame.Processes.ContainsKey(42));
+        Assert.Equal(7, frame.Processes[42].ParentPid);
 
         var process = await Resolve("/user/samplers/processes/42");
         var watcher = CreateTestProbe();

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Aktop.Readers;
 using Aktop.Readers.Linux;
 using Xunit;
@@ -9,6 +10,22 @@ public sealed class LiveReaderSpecs(ITestOutputHelper output)
     [LinuxFact]
     public void Current_process_command_line_is_readable() =>
         LiveProcessCommandLine.Check(output, systemPid: 1);
+
+    [LinuxFact]
+    public void Current_process_parent_matches_proc_status()
+    {
+        var pid = Environment.ProcessId;
+        var status = File.ReadLines($"/proc/{pid}/status").Single(line => line.StartsWith("PPid:", StringComparison.Ordinal));
+        var parent = int.Parse(status.AsSpan(5), CultureInfo.InvariantCulture);
+        var actual = ReaderSet.Select().Processes.ReadProcess(pid) switch
+        {
+            ProcessCounters reading => reading.ParentPid,
+            Gone => null
+        };
+
+        output.WriteLine($"PID {pid} parent = {actual}, /proc status parent = {parent}");
+        Assert.Equal(parent, actual);
+    }
 
     [LinuxFact]
     public void Process_file_reads_preserve_utf8_across_buffer_boundaries()

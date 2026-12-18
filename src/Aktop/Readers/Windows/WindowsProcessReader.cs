@@ -46,7 +46,7 @@ internal sealed partial class WindowsProcessReader : IProcessReader
         return new ProcessCounters(snapshot.Timestamp, new DateTimeOffset(DateTime.FromFileTimeUtc(info.CreateTime)),
             info.Name, entry.Owner.Value, info.ThreadCount, info.CpuTime, info.WorkingSetSize,
             info.ReadBytes, info.WrittenBytes,
-            includeCommandLine ? ReadCommandLine(pid, info.CreateTime) : null);
+            includeCommandLine ? ReadCommandLine(pid, info.CreateTime) : null, info.ParentPid);
     }
 
     private Snapshot GetSnapshot()
