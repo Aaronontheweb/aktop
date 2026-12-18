@@ -18,6 +18,20 @@ git clone https://github.com/Aaronontheweb/aktop.git && cd aktop && dotnet run -
 
 You need the .NET SDK version in [`global.json`](global.json). aktop needs no admin rights and no config.
 
+To build the Native AOT version for this machine and start it:
+
+```shell
+dotnet publish src/Aktop -c Release --ucr -p:PublishAot=true -o artifacts/aot && artifacts/aot/aktop
+```
+
+On Windows PowerShell:
+
+```powershell
+dotnet publish src/Aktop -c Release --ucr -p:PublishAot=true -o artifacts/aot; if ($LASTEXITCODE -eq 0) { .\artifacts\aot\aktop.exe }
+```
+
+The first build takes about a minute; after that, run `artifacts/aot/aktop` directly. Native AOT also needs a C toolchain: `clang` and `zlib1g-dev` on Linux, the Xcode command line tools on macOS, or Visual Studio's "Desktop development with C++" workload on Windows ([prerequisites](https://learn.microsoft.com/dotnet/core/deploying/native-aot/#prerequisites)).
+
 ## Download a release
 
 Choose the archive for your platform from [GitHub Releases](https://github.com/Aaronontheweb/aktop/releases). On Windows, extract the `win-x64` zip and run `aktop.exe`. On Linux, extract the `linux-x64` tarball and run `./aktop`.
