@@ -18,13 +18,26 @@ internal readonly record struct ProcessTotals(
 
 internal readonly record struct ProcessTreeRow(
     ProcessUsage Process, int Depth, bool HasChildren, bool IsCollapsed, bool ShownForContext,
-    ProcessTotals Totals, int DescendantCount)
+    ProcessTotals Totals, int DescendantCount, string? LauncherName)
 {
     public ProcessKey Key => new(Process.Pid, Process.StartTime);
 }
 
 internal static class ProcessTree
 {
+    private static readonly HashSet<string> LauncherNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "systemd",     // Starts system services and runs per-user service managers.
+        "init",        // Starts system services on Linux systems using init.
+        "gnome-shell", // Launches apps from the GNOME dock and app grid.
+        "plasmashell", // Launches apps from the KDE Plasma menu and taskbar.
+        "xfce4-panel", // Runs Xfce's app menu and panel launchers.
+        "cinnamon",    // Launches apps from the Cinnamon menu and panel.
+        "launchd",     // Starts macOS system and user jobs.
+        "explorer.exe", // Launches apps from the Windows Start menu and taskbar.
+        "services.exe" // Starts Windows services.
+    };
+
     // Pass a null filter for the normal view. Search temporarily opens the paths to matches.
     public static ImmutableArray<ProcessTreeRow> Build(
         ImmutableSortedDictionary<int, ProcessUsage> processes, ProcessSort sort,
@@ -50,7 +63,10 @@ internal static class ProcessTree
             if (parent.Process.StartTime > process.StartTime)
                 continue;
 
-            node.Parent = parent;
+            if (parent.Process.Name is { } name && LauncherNames.Contains(name))
+                node.LauncherName = name;
+            else
+                node.Parent = parent;
         }
         BreakCycles(nodes);
 
@@ -98,7 +114,7 @@ internal static class ProcessTree
             var isCollapsed = filter is null && hasChildren &&
                 collapsed.Contains(new ProcessKey(process.Pid, process.StartTime));
             rows.Add(new ProcessTreeRow(process, node.Depth, hasChildren, isCollapsed,
-                !node.Matches, node.Totals, node.DescendantCount));
+                !node.Matches, node.Totals, node.DescendantCount, node.LauncherName));
             collapsedDepth = isCollapsed ? node.Depth : int.MaxValue;
         }
         return rows.DrainToImmutable();
@@ -137,6 +153,7 @@ internal static class ProcessTree
         public ProcessUsage Process { get; } = process;
         public bool Matches { get; } = matches;
         public Node? Parent { get; set; }
+        public string? LauncherName { get; set; }
         public List<Node>? Children { get; set; }
         public Node? Walk { get; set; }
         public int Depth { get; set; }
