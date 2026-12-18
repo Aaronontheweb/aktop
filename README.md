@@ -2,11 +2,7 @@
 
 A desktop system monitor for Windows, macOS and Linux, built with Avalonia and Akka.NET 1.6 (currently a prerelease). It was inspired by terminal monitors like btop.
 
-<!-- Demo GIF goes here once it exists:
-![aktop running](docs/aktop.gif)
--->
-
-*A demo GIF is coming in [#21](https://github.com/Aaronontheweb/aktop/issues/21).*
+![aktop on Linux: CPU, memory, network and disk graphs above a process table, with a CPU burst, graph tooltips, a filter and a sort](docs/aktop.gif)
 
 aktop is a showcase for one idea: Akka.NET is a toolkit, not a framework. You can run actors inside a desktop app, in one process, with no cluster, no database and no infrastructure. Clone it, run it, and read the code.
 
