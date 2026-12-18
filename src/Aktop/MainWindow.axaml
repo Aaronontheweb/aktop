@@ -38,6 +38,7 @@
     </Style>
   </Window.Styles>
 
+  <Panel>
   <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
     <Grid x:Name="DashboardLayout" RowDefinitions="Auto,*,Auto">
       <Border x:Name="Stage" Background="#0b1a20">
@@ -175,7 +176,7 @@
             <TextBlock Classes="heading" Text="Network" />
             <TextBlock x:Name="NetworkPeak" Grid.Column="1" Classes="small" VerticalAlignment="Bottom" Text="n/a" />
           </Grid>
-          <local:HistoryGraph x:Name="NetworkGraph" Kind="Traffic" Grid.Row="1" MinHeight="32" MaxHeight="150"
+          <local:HistoryGraph x:Name="NetworkGraph" Kind="Network" Grid.Row="1" MinHeight="32" MaxHeight="150"
                               AutomationProperties.Name="Network history, received above the line and sent below" />
           <Grid Grid.Row="2" ColumnDefinitions="*,57,57,42,40" Margin="0,0,14,0">
             <TextBlock Classes="small" Text="Interface" />
@@ -206,7 +207,7 @@
             <TextBlock Classes="heading" Text="Disks" />
             <TextBlock x:Name="DiskPeak" Grid.Column="1" Classes="small" VerticalAlignment="Bottom" Text="n/a" />
           </Grid>
-          <local:HistoryGraph x:Name="DiskGraph" Kind="Traffic" Grid.Row="1" MinHeight="32" MaxHeight="150"
+          <local:HistoryGraph x:Name="DiskGraph" Kind="Disk" Grid.Row="1" MinHeight="32" MaxHeight="150"
                               AutomationProperties.Name="Disk history, reads above the line and writes below" />
           <Grid Grid.Row="2" ColumnDefinitions="*,52,54,50">
             <TextBlock Classes="small" Text="Space used" />
@@ -247,4 +248,6 @@
       <TextBlock x:Name="Footer" Classes="small" Grid.Row="2" Text="Starting…" />
     </Grid>
   </ScrollViewer>
+    <local:GraphTooltip x:Name="HoverTooltip" IsHitTestVisible="False" ClipToBounds="True" />
+  </Panel>
 </Window>

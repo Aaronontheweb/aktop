@@ -17,7 +17,7 @@ using Xunit;
 
 namespace Aktop.Tests.Window;
 
-public sealed class DashboardWindowSpecs
+public sealed partial class DashboardWindowSpecs
 {
     private static readonly PlatformInfo Machine = new(
         "Ubuntu 24.04 LTS", "Linux 6.8", "x64", "AMD Ryzen 5 7600X", 12,
