@@ -104,7 +104,7 @@ public sealed partial class DashboardWindowSpecs
             var parent = Assert.IsType<ProcessSlot>(rows.SelectedItem);
             Assert.Equal(1, parent.Pid);
             Assert.Equal("2 of 2", count.Text);
-            Assert.Equal(["1,000m", "10.0 KB", "80 B/s"], [parent.Cpu, parent.Memory, parent.Io]);
+            Assert.Equal([$"{100d / 12:F1}%", "10.0 KB", "80 B/s"], [parent.Cpu, parent.Memory, parent.Io]);
             var disclosure = RowControl<Button>(rows, 1, "Disclosure");
             Assert.Equal("Expand child processes", AutomationProperties.GetName(disclosure));
             var marker = RowControl<TextBlock>(rows, 1, "CollapsedCount");
@@ -114,7 +114,7 @@ public sealed partial class DashboardWindowSpecs
 
             Click(window, disclosure);
             AssertOrder(table, [5, 1, 2, 3, 4]);
-            Assert.Equal(["100m", "1.0 KB", "14 B/s"], [parent.Cpu, parent.Memory, parent.Io]);
+            Assert.Equal([$"{10d / 12:F1}%", "1.0 KB", "14 B/s"], [parent.Cpu, parent.Memory, parent.Io]);
             Assert.False(marker.IsVisible);
         }
         finally
@@ -149,7 +149,7 @@ public sealed partial class DashboardWindowSpecs
             var updated = frame.Processes.SetItem(2, frame.Processes[2] with { CpuPercent = 50 });
             window.Apply(frame with { Processes = updated });
             AssertOrder(table, [5, 1]);
-            Assert.Equal("1,200m", table.VisibleRows[1].Cpu);
+            Assert.Equal($"{120d / 12:F1}%", table.VisibleRows[1].Cpu);
             Click(Find<Button>(table, "NameHeader"));
             AssertOrder(table, [1, 5]);
             Assert.Equal(1, Assert.IsType<ProcessSlot>(rows.SelectedItem).Pid);

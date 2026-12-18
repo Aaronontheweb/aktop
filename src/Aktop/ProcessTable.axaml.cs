@@ -69,6 +69,9 @@ internal sealed partial class ProcessTable : UserControl
             slot.SetProfile(profile);
     }
 
+    // Set once by the window, before the first frame. Process CPU is shown as a share of all these cores.
+    public int LogicalCores { get; set; } = 1;
+
     public void Apply(DashboardFrame frame)
     {
         if (ShowUnavailableNotice && _unavailable != frame.UnavailableProcesses)
@@ -291,7 +294,7 @@ internal sealed partial class ProcessTable : UserControl
             if (selected == new ProcessKey(process.Pid, process.StartTime))
                 selectedIndex = i;
             if (i == _slots.Count)
-                _slots.Add(new ProcessSlot(_profile));
+                _slots.Add(new ProcessSlot(_profile, LogicalCores));
             var slot = _slots[i];
             var history = _history.GetValueOrDefault(process.Pid);
             if (tree)
@@ -316,7 +319,7 @@ internal sealed partial class ProcessTable : UserControl
     private bool Matches(string? value) => value?.Contains(_query, StringComparison.OrdinalIgnoreCase) == true;
 }
 
-internal sealed class ProcessSlot(ProcessProfile profile) : INotifyPropertyChanged
+internal sealed class ProcessSlot(ProcessProfile profile, int logicalCores) : INotifyPropertyChanged
 {
     private static readonly PropertyChangedEventArgs AllProperties = new(null);
     private static readonly PropertyChangedEventArgs ProfileProperty = new(nameof(Profile));
@@ -341,7 +344,9 @@ internal sealed class ProcessSlot(ProcessProfile profile) : INotifyPropertyChang
     public string? ProgramTip => _branch is { HiddenChildren: > 0 } branch
         ? $"Values include {branch.HiddenChildren:N0} child {(branch.HiddenChildren == 1 ? "process" : "processes")}.\n{CommandLine}".TrimEnd()
         : CommandLine;
-    public string Cpu => Display.MillicoreText(Display.Millicores(_totals?.CpuPercent ?? _process?.CpuPercent));
+    public string Cpu => Display.Percent(Display.MachinePercent(CorePercent, logicalCores), "F1");
+    public string CpuTip => $"{Display.MillicoreText(Display.Millicores(CorePercent))} (1000m is one core fully busy)";
+    private double? CorePercent => _totals?.CpuPercent ?? _process?.CpuPercent;
     public double Opacity { get; private set; } = 1;
     public string Memory => Display.Bytes(_totals?.MemoryBytes ?? _process?.MemoryBytes);
     public string Io => Display.Rate(_totals is { } totals
