@@ -5,7 +5,7 @@ namespace Aktop.Readers.Linux;
 internal static class ProcPidStat
 {
     internal readonly record struct Counters(
-        string? Name, TimeSpan? SinceBoot, TimeSpan? CpuTime, ulong? RssBytes, int? Threads);
+        string? Name, TimeSpan? SinceBoot, TimeSpan? CpuTime, ulong? RssBytes, int? Threads, int? ParentPid);
 
     public static Counters Parse(string text, long ticksPerSecond, int pageSize)
     {
@@ -20,6 +20,7 @@ internal static class ProcPidStat
         if (suffix.SplitAny(fields, " \t\n", StringSplitOptions.RemoveEmptyEntries) < 22)
             throw new FormatException("Missing process counters in /proc/<pid>/stat.");
 
+        var parent = int.Parse(suffix[fields[4 - 3]], CultureInfo.InvariantCulture);
         var user = ulong.Parse(suffix[fields[14 - 3]], CultureInfo.InvariantCulture);
         var system = ulong.Parse(suffix[fields[15 - 3]], CultureInfo.InvariantCulture);
         var started = ulong.Parse(suffix[fields[22 - 3]], CultureInfo.InvariantCulture);
@@ -28,6 +29,6 @@ internal static class ProcPidStat
         return new Counters(text[(start + 1)..end],
             TimeSpan.FromSeconds((double)started / ticksPerSecond),
             TimeSpan.FromSeconds((double)(user + system) / ticksPerSecond),
-            pages >= 0 ? (ulong)pages * (ulong)pageSize : null, threads);
+            pages >= 0 ? (ulong)pages * (ulong)pageSize : null, threads, parent);
     }
 }

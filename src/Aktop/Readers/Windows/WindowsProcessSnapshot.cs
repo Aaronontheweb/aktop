@@ -6,7 +6,7 @@ namespace Aktop.Readers.Windows;
 
 internal readonly record struct WindowsProcessInfo(
     int Pid, long CreateTime, string? Name, int ThreadCount, TimeSpan CpuTime,
-    ulong WorkingSetSize, ulong ReadBytes, ulong WrittenBytes);
+    ulong WorkingSetSize, ulong ReadBytes, ulong WrittenBytes, int ParentPid);
 
 internal static class WindowsProcessSnapshot
 {
@@ -28,7 +28,8 @@ internal static class WindowsProcessSnapshot
 
                 processes.Add(new WindowsProcessInfo(checked((int)entry.UniqueProcessId), entry.CreateTime, name,
                     checked((int)entry.NumberOfThreads), TimeSpan.FromTicks(checked(entry.KernelTime + entry.UserTime)),
-                    entry.WorkingSetSize, entry.ReadTransferCount, entry.WriteTransferCount));
+                    entry.WorkingSetSize, entry.ReadTransferCount, entry.WriteTransferCount,
+                    checked((int)entry.InheritedFromUniqueProcessId)));
             }
 
             if (entry.NextEntryOffset == 0)
@@ -67,6 +68,7 @@ internal struct SystemProcessInformation
     [FieldOffset(0x30)] public long KernelTime;
     [FieldOffset(0x38)] public UnicodeString ImageName;
     [FieldOffset(0x50)] public ulong UniqueProcessId;
+    [FieldOffset(0x58)] public ulong InheritedFromUniqueProcessId;
     [FieldOffset(0x90)] public ulong WorkingSetSize;
     [FieldOffset(0xE8)] public ulong ReadTransferCount;
     [FieldOffset(0xF0)] public ulong WriteTransferCount;

@@ -28,6 +28,7 @@ public sealed class WindowsProcessSnapshotSpecs
         Assert.Equal(0x30, Marshal.OffsetOf<SystemProcessInformation>(nameof(SystemProcessInformation.KernelTime)).ToInt32());
         Assert.Equal(0x38, Marshal.OffsetOf<SystemProcessInformation>(nameof(SystemProcessInformation.ImageName)).ToInt32());
         Assert.Equal(0x50, Marshal.OffsetOf<SystemProcessInformation>(nameof(SystemProcessInformation.UniqueProcessId)).ToInt32());
+        Assert.Equal(0x58, Marshal.OffsetOf<SystemProcessInformation>(nameof(SystemProcessInformation.InheritedFromUniqueProcessId)).ToInt32());
         Assert.Equal(0x90, Marshal.OffsetOf<SystemProcessInformation>(nameof(SystemProcessInformation.WorkingSetSize)).ToInt32());
         Assert.Equal(0xE8, Marshal.OffsetOf<SystemProcessInformation>(nameof(SystemProcessInformation.ReadTransferCount)).ToInt32());
         Assert.Equal(0xF0, Marshal.OffsetOf<SystemProcessInformation>(nameof(SystemProcessInformation.WriteTransferCount)).ToInt32());
@@ -55,6 +56,7 @@ public sealed class WindowsProcessSnapshotSpecs
         BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(namedEntry + 0x38), (ushort)(name.Length * sizeof(char)));
         BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(namedEntry + 0x40), bufferAddress + nameOffset);
         BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(namedEntry + 0x50), 42);
+        BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(namedEntry + 0x58), 4);
         BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(namedEntry + 0x90), 0x1_0000_1234);
         BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(namedEntry + 0xE8), 0x2_0000_5678);
         BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(namedEntry + 0xF0), 0x3_0000_9ABC);
@@ -66,7 +68,7 @@ public sealed class WindowsProcessSnapshotSpecs
 
         Assert.Collection(processes,
             process => Assert.Equal(new WindowsProcessInfo(42, 133_000_000_000_000_000, name, 6,
-                TimeSpan.FromTicks(100), 0x1_0000_1234, 0x2_0000_5678, 0x3_0000_9ABC), process),
-            process => Assert.Equal(new WindowsProcessInfo(4, 0, "System", 0, TimeSpan.Zero, 0, 0, 0), process));
+                TimeSpan.FromTicks(100), 0x1_0000_1234, 0x2_0000_5678, 0x3_0000_9ABC, 4), process),
+            process => Assert.Equal(new WindowsProcessInfo(4, 0, "System", 0, TimeSpan.Zero, 0, 0, 0, 0), process));
     }
 }

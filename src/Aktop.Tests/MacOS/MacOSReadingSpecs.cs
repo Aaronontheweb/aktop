@@ -81,16 +81,17 @@ public sealed class MacOSReadingSpecs
     }
 
     [Fact]
-    public void Process_identity_uses_the_real_uid_and_microsecond_start_time()
+    public void Process_identity_reads_the_parent_pid_real_uid_and_microsecond_start_time()
     {
         var bytes = new byte[648];
         BinaryPrimitives.WriteInt64LittleEndian(bytes, 1_700_000_000);
         BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(8), 123_456);
         "aktiv-é\0unused"u8.CopyTo(bytes.AsSpan(243, 17));
         BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(392), 501);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(560), 73);
 
         var start = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000).AddTicks(1_234_560);
-        Assert.Equal(new MacOSProcessIdentity("aktiv-é", 501, start), MacOSProcessIdentity.Parse(bytes));
+        Assert.Equal(new MacOSProcessIdentity("aktiv-é", 501, start, 73), MacOSProcessIdentity.Parse(bytes));
         Assert.Throws<FormatException>(() => MacOSProcessIdentity.Parse(bytes.AsSpan(0, 647)));
     }
 

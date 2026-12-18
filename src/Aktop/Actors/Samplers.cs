@@ -21,7 +21,7 @@ internal sealed record VolumeUsage(
     double? ReadPerSecond, double? WrittenPerSecond, double? BusyPercent) : SamplerReading;
 internal sealed record ProcessUsage(
     int Pid, DateTimeOffset? StartTime, string? Name, string? Owner, int? ThreadCount, ulong? MemoryBytes,
-    double? CpuPercent, double? ReadPerSecond, double? WrittenPerSecond, string? CommandLine = null) : SamplerReading;
+    double? CpuPercent, double? ReadPerSecond, double? WrittenPerSecond, string? CommandLine = null, int? ParentPid = null) : SamplerReading;
 
 internal sealed class CpuSampler(ICpuReader reader, IActorRef dashboard, TimeSpan interval) : PollingActor(interval)
 {
@@ -172,7 +172,7 @@ internal sealed class ProcessSampler(
             reading.MemoryBytes,
             Rates.TimePercent(reading.CpuTime, _previous?.CpuTime, elapsed),
             Rates.PerSecond(reading.ReadBytes, _previous?.ReadBytes, elapsed),
-            Rates.PerSecond(reading.WrittenBytes, _previous?.WrittenBytes, elapsed), _commandLine));
+            Rates.PerSecond(reading.WrittenBytes, _previous?.WrittenBytes, elapsed), _commandLine, reading.ParentPid));
 
         // Without a start time the next reading cannot be paired safely with this one.
         _previous = reading.StartTime.HasValue ? reading : null;

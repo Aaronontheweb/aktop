@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using Aktop.Readers;
 using Xunit;
 
@@ -8,6 +10,35 @@ public sealed class WindowsLiveSpecs(ITestOutputHelper output)
     [WindowsFact]
     public void Current_process_command_line_is_readable() =>
         LiveProcessCommandLine.Check(output, systemPid: 4);
+
+    [WindowsFact]
+    public async Task Current_process_parent_matches_win32_process()
+    {
+        var pid = Environment.ProcessId;
+        var start = new ProcessStartInfo("powershell.exe")
+        {
+            RedirectStandardOutput = true,
+            ArgumentList =
+            {
+                "-NoProfile", "-NonInteractive", "-Command",
+                FormattableString.Invariant($"(Get-CimInstance Win32_Process -Filter 'ProcessId = {pid}' -ErrorAction Stop).ParentProcessId")
+            }
+        };
+        using var powershell = Process.Start(start);
+        Assert.NotNull(powershell);
+        var result = await powershell.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await powershell.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(0, powershell.ExitCode);
+
+        var parent = int.Parse(result, CultureInfo.InvariantCulture);
+        var actual = ReaderSet.Select().Processes.ReadProcess(pid) switch
+        {
+            ProcessCounters reading => reading.ParentPid,
+            Gone => null
+        };
+        output.WriteLine($"PID {pid} parent = {actual}, Win32_Process parent = {parent}");
+        Assert.Equal(parent, actual);
+    }
 
     [WindowsFact]
     public void Current_process_has_start_time_cpu_and_working_set()

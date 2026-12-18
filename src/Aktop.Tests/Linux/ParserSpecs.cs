@@ -107,6 +107,7 @@ public sealed class ParserSpecs
         var reading = ProcPidStat.Parse(text, ticksPerSecond: 250, pageSize: 16384);
 
         Assert.Equal("job ) S (worker)", reading.Name);
+        Assert.Equal(1, reading.ParentPid);
         Assert.Equal(TimeSpan.FromSeconds(49.38), reading.SinceBoot);
         Assert.Equal(TimeSpan.FromSeconds(1.18), reading.CpuTime);
         Assert.Equal(409600UL, reading.RssBytes);
