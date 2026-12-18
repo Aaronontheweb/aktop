@@ -3,7 +3,7 @@ updates:
 - package-ecosystem: github-actions
   directory: "/"
   schedule:
-    interval: daily
+    interval: weekly
 
 - package-ecosystem: "dotnet-sdk"
   directory: "/"
@@ -14,4 +14,20 @@ updates:
 - package-ecosystem: nuget
   directory: "/"
   schedule:
-    interval: daily
+    interval: weekly
+  # Packages that ship together arrive as one PR.
+  groups:
+    akka:
+      patterns: ["Akka*"]
+    avalonia:
+      patterns: ["Avalonia*"]
+    xunit:
+      patterns: ["xunit*"]
+  ignore:
+    # Dependabot ranks 1.6.0-beta9 above beta10 and offers it as an upgrade.
+    - dependency-name: "Akka*"
+      versions: ["1.6.0-beta1", "1.6.0-beta2", "1.6.0-beta3", "1.6.0-beta4", "1.6.0-beta5",
+                 "1.6.0-beta6", "1.6.0-beta7", "1.6.0-beta8", "1.6.0-beta9"]
+    # Akka.Hosting.TestKit targets xunit v3; our tests fail on xunit.v3 4.x.
+    - dependency-name: "xunit*"
+      update-types: ["version-update:semver-major"]
