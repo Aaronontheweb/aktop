@@ -153,11 +153,10 @@ public sealed class DashboardStateSpecs
         var (_, next) = taken.Record(Memory(5), At(41)).TakeFrame(At(41));
         Assert.Same(frame.Processes, next.Processes);
         Assert.Same(frame.ProcessHistory, next.ProcessHistory);
-        Assert.Equal(Enumerable.Range(10, 30).Select(i => (double?)i),
-            frame.ProcessHistory[10].Select(point => point.Value));
+        Assert.Equal(Enumerable.Range(10, 30).Select(i => (double?)i), frame.ProcessHistory[10]);
         Assert.Empty(taken.ForgetProcess(10).TakeFrame(At(41)).Frame.ProcessHistory);
         var replacement = Process(10) with { StartTime = DateTimeOffset.UnixEpoch, CpuPercent = 2 };
-        Assert.Equal(2, Assert.Single(taken.Record(replacement, At(41)).TakeFrame(At(41)).Frame.ProcessHistory[10]).Value);
+        Assert.Equal(2, Assert.Single(taken.Record(replacement, At(41)).TakeFrame(At(41)).Frame.ProcessHistory[10]));
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using Aktop.Actors;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -58,7 +59,7 @@ public sealed partial class DashboardWindowSpecs
             var program = RowControl<TextBlock>(rows, 1, "ProgramCell");
             var command = RowControl<TextBlock>(rows, 1, "CommandCell");
             var disclosure = RowControl<Button>(rows, 1, "Disclosure");
-            Assert.Equal("▾", disclosure.Content);
+            Assert.Equal("Collapse child processes", AutomationProperties.GetName(disclosure));
             Assert.True(disclosure.IsVisible);
             Assert.Equal("browser --profile dev", ToolTip.GetTip(program));
             Assert.True(command.IsVisible);
@@ -105,7 +106,7 @@ public sealed partial class DashboardWindowSpecs
             Assert.Equal("2 of 2", count.Text);
             Assert.Equal(["1,000m", "10.0 KB", "80 B/s"], [parent.Cpu, parent.Memory, parent.Io]);
             var disclosure = RowControl<Button>(rows, 1, "Disclosure");
-            Assert.Equal("▸", disclosure.Content);
+            Assert.Equal("Expand child processes", AutomationProperties.GetName(disclosure));
             var marker = RowControl<TextBlock>(rows, 1, "CollapsedCount");
             Assert.True(marker.IsVisible);
             Assert.Equal("+3", marker.Text);

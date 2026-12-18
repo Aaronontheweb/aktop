@@ -23,8 +23,8 @@ internal sealed record DashboardFrame
         ImmutableSortedDictionary.Create<string, VolumeUsage>(StringComparer.Ordinal);
     public ImmutableSortedDictionary<int, ProcessUsage> Processes { get; init; } =
         ImmutableSortedDictionary<int, ProcessUsage>.Empty;
-    public ImmutableDictionary<int, ImmutableList<HistoryPoint>> ProcessHistory { get; init; } =
-        ImmutableDictionary<int, ImmutableList<HistoryPoint>>.Empty;
+    public ImmutableDictionary<int, ImmutableArray<double?>> ProcessHistory { get; init; } =
+        ImmutableDictionary<int, ImmutableArray<double?>>.Empty;
     public int UnavailableProcesses { get; init; }
     public ImmutableArray<CpuPoint> CpuHistory { get; init; } = [];
     public ImmutableArray<HistoryPoint> MemoryHistory { get; init; } = [];
@@ -65,22 +65,26 @@ internal sealed record DashboardState
             SentHistory = Trim(Data.SentHistory, now, static p => p.Timestamp).Add(new(now, network.SentPerSecond))
         }),
         VolumeUsage volume => RecordVolumes(Data.Volumes.SetItem(volume.Id, volume), now),
-        ProcessUsage process => RecordProcess(process, now)
+        ProcessUsage process => RecordProcess(process)
     };
 
-    private DashboardState RecordProcess(ProcessUsage process, long now)
+    private DashboardState RecordProcess(ProcessUsage process)
     {
         var prior = Data.Processes.GetValueOrDefault(process.Pid);
         var history = prior?.StartTime == process.StartTime
-            ? Data.ProcessHistory.GetValueOrDefault(process.Pid) ?? []
-            : ImmutableList<HistoryPoint>.Empty;
-        if (history.Count == 30)
-            history = history.RemoveAt(0);
+            ? Data.ProcessHistory.GetValueOrDefault(process.Pid).AsSpan()
+            : [];
+        // Process sparklines are plotted by sample index. Copy at most 30 values so earlier frames stay immutable.
+        if (history.Length == 30)
+            history = history[1..];
+        var samples = ImmutableArray.CreateBuilder<double?>(history.Length + 1);
+        samples.AddRange(history);
+        samples.Add(process.CpuPercent);
 
         return Update(Data with
         {
             Processes = Data.Processes.SetItem(process.Pid, process),
-            ProcessHistory = Data.ProcessHistory.SetItem(process.Pid, history.Add(new(now, process.CpuPercent))),
+            ProcessHistory = Data.ProcessHistory.SetItem(process.Pid, samples.MoveToImmutable()),
             UnavailableProcesses = Data.UnavailableProcesses - Unavailable(prior) + Unavailable(process)
         });
     }

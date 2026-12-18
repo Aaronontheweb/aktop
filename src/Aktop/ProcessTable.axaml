@@ -95,9 +95,11 @@
                 <Button x:Name="Disclosure" Width="14" Height="24" Padding="0" BorderThickness="0"
                         Background="Transparent" Foreground="#a9bec5" HorizontalContentAlignment="Center"
                         VerticalContentAlignment="Center" Focusable="False" Cursor="Hand"
-                        Content="{Binding Disclosure}" IsVisible="{Binding HasChildren}"
+                        IsVisible="{Binding HasChildren}"
                         IsEnabled="{Binding CanToggle}" AutomationProperties.Name="{Binding DisclosureLabel}"
-                        Click="OnDisclosure" />
+                        Click="OnDisclosure">
+                  <PathIcon Data="{Binding Disclosure}" Width="7" Height="7" />
+                </Button>
               </Panel>
               <TextBlock x:Name="ProgramCell" Grid.Column="1" Classes="cell"
                          Text="{Binding #Cells.((local:ProcessSlot)DataContext).Name}"

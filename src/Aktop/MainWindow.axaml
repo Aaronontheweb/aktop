@@ -76,8 +76,8 @@
                             HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="1" />
                   </Panel>
                   <TextBlock x:Name="BatteryPercent" Classes="fact" />
-                  <TextBlock x:Name="BatteryCharging" Text="&#9889;" IsVisible="False" VerticalAlignment="Center"
-                             AutomationProperties.Name="Charging" />
+                  <PathIcon x:Name="BatteryCharging" Width="8" Height="12" IsVisible="False" VerticalAlignment="Center"
+                            AutomationProperties.Name="Charging" Data="M5,0 L0,7 H3.5 L2.5,12 L8,4.5 H4.5 Z" />
                   <TextBlock x:Name="BatteryTime" Classes="small" IsVisible="False" VerticalAlignment="Center" />
                 </StackPanel>
               </StackPanel>
@@ -94,7 +94,9 @@
                 <TextBlock x:Name="CpuClock" Text="n/a" VerticalAlignment="Center" Classes="secondary"
                            AutomationProperties.Name="CPU clock speed" />
                 <TextBlock x:Name="CpuTemperature" Text="Temp n/a" VerticalAlignment="Center" Classes="secondary" />
-                <TextBlock x:Name="LimitsNote" Classes="small" Text="&#9432;" VerticalAlignment="Center" Cursor="Hand" />
+                <PathIcon x:Name="LimitsNote" Width="12" Height="12" Foreground="#a9bec5"
+                          VerticalAlignment="Center" Cursor="Hand"
+                          Data="F0 M6,0 A6,6 0 1 0 6,12 A6,6 0 1 0 6,0 Z M6,1 A5,5 0 1 0 6,11 A5,5 0 1 0 6,1 Z M5.4,3 H6.6 V4.2 H5.4 Z M5.4,5.2 H6.6 V9 H5.4 Z" />
               </StackPanel>
               <StackPanel x:Name="CpuLegend" Grid.Column="1" Orientation="Horizontal" Spacing="14"
                           VerticalAlignment="Center">
