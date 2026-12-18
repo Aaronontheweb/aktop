@@ -29,6 +29,9 @@ internal static class Display
         value is { } number ? $"{number.ToString(format)}%" : "n/a";
 
     public static double? Millicores(double? percent) => percent * 10;
+
+    // A process's share of the whole machine: 100% means every logical core is busy.
+    public static double? MachinePercent(double? corePercent, int logicalCores) => corePercent / Math.Max(logicalCores, 1);
     public static string MillicoreText(double? value) => value is { } number ? $"{number:N0}m" : "n/a";
 
     public static string Count(double? value) => value is { } number ? $"{number:N0}" : "n/a";

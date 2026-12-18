@@ -51,6 +51,7 @@ internal sealed partial class MainWindow : Window, IDashboardView
         Kernel.Text = $"{platform.KernelVersion ?? "n/a"}, {platform.Architecture}";
         CpuModel.Text = platform.CpuModel ?? "CPU model n/a";
         CpuShape.Text = Display.CpuShape(platform);
+        ProcessPanel.LogicalCores = platform.LogicalCores;
         ProcessPanel.ShowUnavailableNotice = OperatingSystem.IsMacOS() ||
             platform.OsName?.StartsWith("macOS", StringComparison.OrdinalIgnoreCase) == true;
         ShowLimits(batteryUnavailable: false);
@@ -93,7 +94,7 @@ internal sealed partial class MainWindow : Window, IDashboardView
             CpuTotal.Text = Display.Percent(frame.Cpu?.TotalPercent);
             var capacity = _platform.LogicalCores * 1000d;
             var used = Display.Millicores(frame.Cpu?.TotalPercent) * _platform.LogicalCores;
-            CpuCapacity.Text = $"{Display.MillicoreText(used)} of {Display.MillicoreText(capacity)}";
+            ToolTip.SetTip(CpuTotal, $"{Display.MillicoreText(used)} of {Display.MillicoreText(capacity)} in use (1000m is one core)");
             CpuUser.Text = Display.Percent(frame.Cpu?.UserPercent);
             CpuSystem.Text = Display.Percent(frame.Cpu?.SystemPercent);
             Cores.SetHistory(frame);
