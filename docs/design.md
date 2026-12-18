@@ -57,12 +57,13 @@ Each actor owns its own, through `IWithTimers`. There is no central clock.
 | Each process | its own read | 2 s, first tick at a random offset |
 | Disk scanner | listing volumes | 5 s |
 | Process scanner | listing PIDs | 2 s |
-| Dashboard | sending a frame if something changed | 100 ms |
+| Dashboard | sending a frame if something changed | 1 s |
 
 - A slow or stuck read delays only its own actor. A central clock would keep queueing ticks behind it.
 - Akka ties a timer to the actor's life. It is cancelled when the actor stops or restarts, and `PreStart` starts it again.
 - The random offset spreads the process reads out, so they do not all land on the same moment.
 - The header offers 500 ms, 1 s, 2 s and 5 s. The selection scales the polling intervals in the table. Samplers restart their own timers on receipt of the change, and scanners pass it to current and future children.
+- The scheduler checks for due timers every 100 ms. Grouping nearby deadlines reduces thread-pool wakeups while keeping the process reads spread across the poll interval.
 - Samplers and the dashboard run at separate rates. Reading faster does not redraw faster.
 - The dashboard keeps sixty seconds of history by timestamp. The header clock updates on the UI thread once a second.
 
@@ -82,7 +83,7 @@ A restarted sampler loses its last counters, so its next reading is a new baseli
 
 ## Getting to the screen
 
-The dashboard ticks at 10 frames a second. If something changed, it builds one immutable frame and posts it to the UI thread. The UI replies when the frame is applied, and the dashboard sends no other until then. A slow UI gets fewer frames, and no actor ever waits for it. The window redraws a graph when its history changes.
+The dashboard ticks once a second, at the rate of the fastest samplers. If something changed, it builds one immutable frame from the readings received so far and posts it to the UI thread. The UI replies when the frame is applied, and the dashboard sends no other until then. A slow UI gets fewer frames, and no actor ever waits for it. The window redraws a graph when its history changes.
 
 The dashboard switches behaviour with `Become`, because what it does with a message depends on where it is:
 

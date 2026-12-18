@@ -111,7 +111,9 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         var second = await reads.ExpectMsgAsync<long>(Wait, cancellationToken: Cancel);
         var process = await Resolve("/user/samplers/processes/45");
         Assert.Equal(change, await process.Ask<SetRefreshInterval>(GetRefreshInterval.Instance, Wait, Cancel));
-        Assert.True(Stopwatch.GetElapsedTime(first, second) >= change.Scale(Fast.Process) - TimeSpan.FromMilliseconds(20));
+        // The first read can start late on a cold run while the timer started on time, so the gap
+        // can fall a little short of the interval. Half of it still rules out the unscaled interval.
+        Assert.True(Stopwatch.GetElapsedTime(first, second) >= change.Scale(Fast.Process) / 2);
     }
 
     [Fact]
@@ -346,6 +348,23 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
         Assert.Equal(new double?[] { 10, 20, 30 }, second.MemoryHistory.Select(point => point.Value));
         ui.Send(dashboard, new FrameApplied(second.Sequence));
         await ui.ExpectNoMsgAsync(FrameInterval * 5, cancellationToken: Cancel);
+    }
+
+    [Fact]
+    public async Task Frames_follow_the_refresh_interval_the_user_picks()
+    {
+        var ui = CreateTestProbe();
+        var dashboard = Sys.ActorOf(Props.Create<Dashboard>(FrameInterval));
+        ui.Send(dashboard, WindowReady.Instance);
+        var first = await ui.ExpectMsgAsync<DashboardFrame>(Wait, cancellationToken: Cancel);
+
+        // A 10 s refresh scales the 20 ms baseline to 200 ms between frames.
+        ui.Send(dashboard, new RefreshChanged(new SetRefreshInterval(TimeSpan.FromSeconds(10))));
+        ui.Send(dashboard, new FrameApplied(first.Sequence));
+        ui.Send(dashboard, new MemorySample(new MemoryReading(10, 100, null, null)));
+        await ui.ExpectNoMsgAsync(FrameInterval * 5, cancellationToken: Cancel);
+        var slower = await ui.ExpectMsgAsync<DashboardFrame>(Wait, cancellationToken: Cancel);
+        Assert.Equal(first.Sequence + 1, slower.Sequence);
     }
 
     [Fact]

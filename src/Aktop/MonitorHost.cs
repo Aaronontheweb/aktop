@@ -12,7 +12,12 @@ internal static class MonitorHost
     public static IHost Build(ReaderSet readers)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        builder.Services.AddAkka("monitor", akka => Configure(akka, readers, new PollingOptions()));
+        builder.Services.AddAkka("monitor", akka =>
+        {
+            // The fastest sampler polls once a second. Group nearby deadlines to reduce worker wakeups.
+            akka.AddHocon("akka.scheduler.tick-duration = 100ms", HoconAddMode.Prepend);
+            Configure(akka, readers, new PollingOptions());
+        });
         return builder.Build();
     }
 
