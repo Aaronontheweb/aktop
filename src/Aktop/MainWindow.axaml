@@ -94,7 +94,9 @@
                 <TextBlock x:Name="CpuClock" Text="n/a" VerticalAlignment="Center" Classes="secondary"
                            AutomationProperties.Name="CPU clock speed" />
                 <TextBlock x:Name="CpuTemperature" Text="Temp n/a" VerticalAlignment="Center" Classes="secondary" />
-                <TextBlock x:Name="LimitsNote" Classes="small" Text="&#9432;" VerticalAlignment="Center" Cursor="Hand" />
+                <PathIcon x:Name="LimitsNote" Width="12" Height="12" Foreground="#a9bec5"
+                          VerticalAlignment="Center" Cursor="Hand"
+                          Data="F0 M6,0 A6,6 0 1 0 6,12 A6,6 0 1 0 6,0 Z M6,1 A5,5 0 1 0 6,11 A5,5 0 1 0 6,1 Z M5.4,3 H6.6 V4.2 H5.4 Z M5.4,5.2 H6.6 V9 H5.4 Z" />
               </StackPanel>
               <StackPanel x:Name="CpuLegend" Grid.Column="1" Orientation="Horizontal" Spacing="14"
                           VerticalAlignment="Center">

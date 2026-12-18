@@ -406,7 +406,7 @@ public sealed partial class DashboardWindowSpecs
             Assert.Equal(["n/a", "n/a", "n/a", "n/a", "n/a"], [row.Owner, row.Cpu, row.Memory, row.Io, row.Threads]);
             Assert.Equal("n/a", Find<TextBlock>(window, "CpuTotal").Text);
             Assert.Equal("n/a", Find<TextBlock>(window, "Cached").Text);
-            var tip = Assert.IsType<string>(ToolTip.GetTip(Find<TextBlock>(window, "LimitsNote")));
+            var tip = Assert.IsType<string>(ToolTip.GetTip(Find<PathIcon>(window, "LimitsNote")));
             Assert.StartsWith(Machine.Limits[0], tip);
             Assert.EndsWith("Click for how to see everything.", tip);
 
