@@ -98,6 +98,7 @@ public sealed class ProcessTreeSpecs(ITestOutputHelper output)
         Assert.Equal(new[] { 5, 1 }, Pids(byCpu));
         Assert.True(byPid[0].HasChildren);
         Assert.True(byPid[0].IsCollapsed);
+        Assert.Equal(3, byPid[0].DescendantCount);
         Assert.Equal(byPid[0], byCpu[1]);
         Assert.Equal(new ProcessTotals(30, 300, 7, 4), byPid[0].Totals);
         Assert.Equal(expanded[0].Totals, byPid[0].Totals);

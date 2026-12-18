@@ -17,7 +17,8 @@ internal readonly record struct ProcessTotals(
 }
 
 internal readonly record struct ProcessTreeRow(
-    ProcessUsage Process, int Depth, bool HasChildren, bool IsCollapsed, bool ShownForContext, ProcessTotals Totals)
+    ProcessUsage Process, int Depth, bool HasChildren, bool IsCollapsed, bool ShownForContext,
+    ProcessTotals Totals, int DescendantCount)
 {
     public ProcessKey Key => new(Process.Pid, Process.StartTime);
 }
@@ -81,6 +82,7 @@ internal static class ProcessTree
             if (node.Parent is not { } parent)
                 continue;
             parent.Totals += node.Totals;
+            parent.DescendantCount += 1 + node.DescendantCount;
             parent.HasVisibleChildren |= node.Matches || node.HasVisibleChildren;
         }
 
@@ -96,7 +98,7 @@ internal static class ProcessTree
             var isCollapsed = filter is null && hasChildren &&
                 collapsed.Contains(new ProcessKey(process.Pid, process.StartTime));
             rows.Add(new ProcessTreeRow(process, node.Depth, hasChildren, isCollapsed,
-                !node.Matches, node.Totals));
+                !node.Matches, node.Totals, node.DescendantCount));
             collapsedDepth = isCollapsed ? node.Depth : int.MaxValue;
         }
         return rows.DrainToImmutable();
@@ -138,6 +140,7 @@ internal static class ProcessTree
         public List<Node>? Children { get; set; }
         public Node? Walk { get; set; }
         public int Depth { get; set; }
+        public int DescendantCount { get; set; }
         public bool HasVisibleChildren { get; set; }
         public ProcessTotals Totals { get; set; } = new(
             process.CpuPercent, process.MemoryBytes, process.ReadPerSecond, process.WrittenPerSecond);
