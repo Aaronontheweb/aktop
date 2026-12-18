@@ -21,7 +21,7 @@ internal sealed partial class App(long startedAt) : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var readers = ReaderSet.Select();
-            var window = new MainWindow(startedAt, readers.Platform.Read());
+            var window = new MainWindow(startedAt, readers.Platform.Read(), StartupProbe.FromEnvironment());
             var closing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var hostTask = Task.CompletedTask;
             desktop.MainWindow = window;

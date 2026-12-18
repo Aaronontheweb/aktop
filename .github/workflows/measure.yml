@@ -1,0 +1,56 @@
+name: Measure startup
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/measure-startup.ps1
+      - src/Aktop/StartupProbe.cs
+      - .github/workflows/measure.yml
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: Measure ${{ matrix.rid }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, rid: linux-x64 }
+          - { os: windows-latest, rid: win-x64 }
+          - { os: macos-latest, rid: osx-arm64 }
+          - { os: macos-15-intel, rid: osx-x64 }
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: ./global.json
+
+      - name: Measure under Xvfb
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! command -v xvfb-run || ! command -v xauth; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth
+          fi
+          xvfb-run -a -s '-screen 0 1360x900x24 -dpi 96 -nolisten tcp' pwsh -File scripts/measure-startup.ps1
+
+      - name: Measure on the desktop
+        if: runner.os != 'Linux'
+        shell: pwsh
+        run: ./scripts/measure-startup.ps1
+
+      - name: Upload table
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: startup-${{ matrix.rid }}
+          path: artifacts/measure/${{ matrix.rid }}/*/results.md
+          if-no-files-found: error
