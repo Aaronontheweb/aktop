@@ -16,6 +16,7 @@ internal static class MonitorHost
         {
             // The fastest sampler polls once a second. Group nearby deadlines to reduce worker wakeups.
             akka.AddHocon("akka.scheduler.tick-duration = 100ms", HoconAddMode.Prepend);
+            akka.AddHocon(AkkaLogging.Hocon(Environment.GetEnvironmentVariable(AkkaLogging.Variable)), HoconAddMode.Prepend);
             Configure(akka, readers, new PollingOptions());
         });
         return builder.Build();
