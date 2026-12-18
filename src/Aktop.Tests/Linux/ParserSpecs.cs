@@ -37,7 +37,7 @@ public sealed class ParserSpecs
             SwapTotal:       2048000 kB
             SwapFree:        1024000 kB
             """;
-        Assert.Equal(new MemoryReading(2195456000, 8388608000, 1048576000, 2097152000, 6193152000, 3072000000),
+        Assert.Equal(new MemoryReading(2195456000, 8388608000, 1048576000, 2097152000, 6193152000, 3072000000, 512000000),
             LinuxMemoryReader.Parse(text));
         Assert.Null(LinuxMemoryReader.Parse("MemTotal: 1000 kB").UsedBytes);
     }

@@ -14,6 +14,21 @@ internal interface ICpuReader
     CpuCounters Read();
 }
 
+internal interface ICpuClockReader
+{
+    double? ReadMegahertz();
+}
+
+internal interface ILoadAverageReader
+{
+    LoadAverage? ReadLoadAverage();
+}
+
+internal interface ICpuTemperatureReader
+{
+    CpuTemperatures ReadTemperatures();
+}
+
 internal interface IMemoryReader
 {
     MemoryReading Read();
@@ -51,9 +66,16 @@ internal sealed record Gone
 internal readonly record struct CpuTime(ulong? Busy, ulong? Total, ulong? User = null, ulong? System = null);
 internal readonly record struct CoreTime(string Id, CpuTime Time);
 internal sealed record CpuCounters(CpuTime Total, ImmutableArray<CoreTime> Cores);
+internal readonly record struct LoadAverage(double OneMinute, double FiveMinutes, double FifteenMinutes);
+internal sealed record CpuTemperatures(ImmutableDictionary<string, double> Cores, double? Package)
+{
+    public static CpuTemperatures Unavailable { get; } = new(ImmutableDictionary<string, double>.Empty, null);
+    public double? Hottest => Cores.Values.Select(value => (double?)value).Append(Package).Max();
+}
+
 internal sealed record MemoryReading(
     ulong? UsedBytes, ulong? TotalBytes, ulong? SwapUsedBytes, ulong? SwapTotalBytes,
-    ulong? AvailableBytes = null, ulong? CachedBytes = null);
+    ulong? AvailableBytes = null, ulong? CachedBytes = null, ulong? FreeBytes = null);
 // Errors and Drops are running totals since boot, shown as counts, not rates. Loopback stays out of totals.
 internal readonly record struct InterfaceCounters(
     string Id, ulong? ReceivedBytes, ulong? SentBytes, ulong? Errors = null, ulong? Drops = null, bool IsLoopback = false);
@@ -61,7 +83,7 @@ internal sealed record NetworkCounters(TimeSpan Timestamp, ImmutableArray<Interf
 
 internal sealed record VolumeCounters(
     TimeSpan Timestamp, string? InstanceId, string? Name, ulong? UsedBytes, ulong? TotalBytes,
-    ulong? ReadBytes, ulong? WrittenBytes, TimeSpan? BusyTime);
+    ulong? ReadBytes, ulong? WrittenBytes, TimeSpan? BusyTime, TimeSpan? IdleTime = null);
 
 internal sealed record ProcessCounters(
     TimeSpan Timestamp, DateTimeOffset? StartTime, string? Name, string? Owner, int? ThreadCount,
@@ -80,7 +102,8 @@ internal sealed record PlatformInfo(
 
 internal sealed record ReaderSet(
     IPlatformReader Platform, ICpuReader Cpu, IMemoryReader Memory, INetworkReader Network,
-    IVolumeReader Volumes, IProcessReader Processes)
+    IVolumeReader Volumes, IProcessReader Processes, ICpuClockReader CpuClock,
+    ILoadAverageReader LoadAverage, ICpuTemperatureReader CpuTemperature)
 {
     // Each OS gets its readers here, once, at startup. Each slot is replaced by that OS's PR.
     public static ReaderSet Select()
@@ -88,17 +111,20 @@ internal sealed record ReaderSet(
         if (OperatingSystem.IsLinux())
             return new ReaderSet(
                 new Linux.LinuxPlatformReader(), new Linux.LinuxCpuReader(), new Linux.LinuxMemoryReader(),
-                new Linux.LinuxNetworkReader(), new Linux.LinuxVolumeReader(), new Linux.LinuxProcessReader());
+                new Linux.LinuxNetworkReader(), new Linux.LinuxVolumeReader(), new Linux.LinuxProcessReader(),
+                new Linux.LinuxCpuClockReader(), new UnixLoadAverageReader(), new Linux.LinuxCpuTemperatureReader());
 
         if (OperatingSystem.IsWindows())
             return new ReaderSet(
                 new Windows.WindowsPlatformReader(), new Windows.WindowsCpuReader(), new Windows.WindowsMemoryReader(),
-                new Windows.WindowsNetworkReader(), new Windows.WindowsVolumeReader(), new Windows.WindowsProcessReader());
+                new Windows.WindowsNetworkReader(), new Windows.WindowsVolumeReader(), new Windows.WindowsProcessReader(),
+                new Windows.WindowsCpuClockReader(), new UnavailableReaders(), new UnavailableReaders());
 
         if (OperatingSystem.IsMacOS())
             return new ReaderSet(
                 new MacOS.MacOSPlatformReader(), new MacOS.MacOSCpuReader(), new MacOS.MacOSMemoryReader(),
-                new MacOS.MacOSNetworkReader(), new MacOS.MacOSVolumeReader(), new MacOS.MacOSProcessReader());
+                new MacOS.MacOSNetworkReader(), new MacOS.MacOSVolumeReader(), new MacOS.MacOSProcessReader(),
+                new MacOS.MacOSCpuClockReader(), new UnixLoadAverageReader(), new UnavailableReaders());
 
         return Unavailable();
     }
@@ -106,12 +132,14 @@ internal sealed record ReaderSet(
     public static ReaderSet Unavailable()
     {
         var unavailable = new UnavailableReaders();
-        return new ReaderSet(unavailable, unavailable, unavailable, unavailable, unavailable, unavailable);
+        return new ReaderSet(unavailable, unavailable, unavailable, unavailable, unavailable, unavailable,
+            unavailable, unavailable, unavailable);
     }
 }
 
 internal sealed class UnavailableReaders
-    : IPlatformReader, ICpuReader, IMemoryReader, INetworkReader, IVolumeReader, IProcessReader
+    : IPlatformReader, ICpuReader, IMemoryReader, INetworkReader, IVolumeReader, IProcessReader,
+      ICpuClockReader, ILoadAverageReader, ICpuTemperatureReader
 {
     PlatformInfo IPlatformReader.Read() => new(
         null, null, RuntimeInformation.OSArchitecture.ToString(), null, Environment.ProcessorCount, null)
@@ -119,6 +147,9 @@ internal sealed class UnavailableReaders
         Limits = ["aktop can't read this OS yet, so every value shows n/a."]
     };
     CpuCounters ICpuReader.Read() => new(default, []);
+    public double? ReadMegahertz() => null;
+    public LoadAverage? ReadLoadAverage() => null;
+    public CpuTemperatures ReadTemperatures() => CpuTemperatures.Unavailable;
     MemoryReading IMemoryReader.Read() => new(null, null, null, null);
     NetworkCounters INetworkReader.Read() => new(default, []);
     public ImmutableArray<string> ListVolumes() => [];

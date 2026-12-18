@@ -35,7 +35,7 @@ internal static class ExampleFrame
             var read = (32 + random.NextDouble() * 26) * Mb;
             var write = (10 + random.NextDouble() * 13) * Mb;
             state = state.Record(new CpuUsage(total, total * .8, total * .2, cores.MoveToImmutable()), timestamp)
-                .Record(new MemorySample(new(memory, 32 * Gb, 400 * Mb, 8 * Gb, 32 * Gb - memory, 9_800 * Mb)), timestamp)
+                .Record(new MemorySample(new(memory, 32 * Gb, 7_120 * Mb, 8 * Gb, 32 * Gb - memory, 9_800 * Mb, 4_200 * Mb)), timestamp)
                 .Record(new NetworkUsage(received, sent,
                     [new("enp5s0", received * .92, sent * .9, 0, 0), new("wlp6s0", received * .08, sent * .1, 0, 12),
                         new("docker0", 0, 0, 0, 0)]), timestamp)
@@ -58,6 +58,11 @@ internal static class ExampleFrame
                     timestamp);
             }
         }
-        return state.TakeFrame(60 * Stopwatch.Frequency).Frame;
+        var now = 60 * Stopwatch.Frequency;
+        return state.Record(new CpuClockSample(4920), now)
+            .Record(new LoadAverageSample(new(2.38, 1.92, 1.54)), now)
+            .Record(new CpuTemperatureSample(new(
+                Enumerable.Range(0, coreUse.Length).ToImmutableDictionary(i => i.ToString(), i => 42 + coreUse[i] * .32), 65)), now)
+            .TakeFrame(now).Frame;
     }
 }

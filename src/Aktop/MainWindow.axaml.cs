@@ -15,8 +15,13 @@ namespace Aktop;
 internal sealed partial class MainWindow : Window, IDashboardView
 {
     internal static readonly FontFamily Archivo = new("avares://aktop/Fonts#Archivo");
+    private static readonly TimeSpan[] RefreshIntervals =
+        [TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5)];
+    private static readonly IBrush SwapWarning = HistoryGraph.Brush("#ffab73");
+    private static readonly IBrush SwapCritical = HistoryGraph.Brush("#e8663f");
     private readonly long _startedAt;
     private readonly PlatformInfo _platform;
+    private int _refreshIndex = 1;
     private DashboardFrame? _previous;
     private TimeSpan? _startupTime;
     private long _lastFooterUpdate;
@@ -25,11 +30,22 @@ internal sealed partial class MainWindow : Window, IDashboardView
     private bool _wide;
     private bool _narrow;
 
+    public event Action<SetRefreshInterval>? RefreshChanged;
+    public SetRefreshInterval Refresh => new(RefreshIntervals[_refreshIndex]);
+
     public MainWindow(long startedAt, PlatformInfo platform)
     {
         _startedAt = startedAt;
         _platform = platform;
         InitializeComponent();
+        FasterRefresh.Click += (_, _) => ChangeRefresh(-1);
+        SlowerRefresh.Click += (_, _) => ChangeRefresh(1);
+        ShowRefresh();
+        UpdateClock();
+        var clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        clock.Tick += (_, _) => UpdateClock();
+        Opened += (_, _) => { UpdateClock(); clock.Start(); };
+        Closed += (_, _) => clock.Stop();
         OsName.Text = platform.OsName ?? RuntimeInformation.OSDescription;
         Kernel.Text = $"{platform.KernelVersion ?? "n/a"}, {platform.Architecture}";
         CpuModel.Text = platform.CpuModel ?? "CPU model n/a";
@@ -53,6 +69,25 @@ internal sealed partial class MainWindow : Window, IDashboardView
         UpdateMachine(frame);
         ProcessPanel.Apply(frame);
 
+        if (_previous is null || _previous.CpuMegahertz != frame.CpuMegahertz)
+            CpuClock.Text = Display.Gigahertz(frame.CpuMegahertz);
+
+        if (_previous is null || _previous.LoadAverage != frame.LoadAverage)
+        {
+            CpuLoad.IsVisible = frame.LoadAverage.HasValue;
+            CpuLoad.Text = frame.LoadAverage is { } load
+                ? $"Load {load.OneMinute:F2} / {load.FiveMinutes:F2} / {load.FifteenMinutes:F2}"
+                : null;
+        }
+
+        if (_previous is null || _previous.Temperatures != frame.Temperatures)
+        {
+            var temperatures = frame.Temperatures;
+            var label = temperatures.Cores.IsEmpty && temperatures.Package.HasValue ? "Package" : "Temp";
+            CpuTemperature.Text = $"{label} {Display.Celsius(temperatures.Hottest)}";
+            Cores.SetTemperatures(temperatures);
+        }
+
         if (_previous is null || _previous.CpuHistory != frame.CpuHistory || _previous.Cpu != frame.Cpu)
         {
             CpuTotal.Text = Display.Percent(frame.Cpu?.TotalPercent);
@@ -73,11 +108,24 @@ internal sealed partial class MainWindow : Window, IDashboardView
         if (_previous is null || _previous.Memory != frame.Memory || _previous.MemoryHistory != frame.MemoryHistory)
         {
             var memory = frame.Memory;
-            MemoryUsed.Text = Used.Text = Display.Bytes(memory?.UsedBytes);
+            MemoryUsed.Text = Display.Bytes(memory?.UsedBytes);
             MemoryTotal.Text = "of " + Display.Bytes(memory?.TotalBytes);
-            Cached.Text = Display.Bytes(memory?.CachedBytes);
-            Available.Text = Display.Bytes(memory?.AvailableBytes);
-            Swap.Text = Display.Of(memory?.SwapUsedBytes, memory?.SwapTotalBytes, sharedUnit: true);
+            ApplyMemoryRow(Used, UsedPercent, UsedBar, memory?.UsedBytes, memory?.TotalBytes);
+            ApplyMemoryRow(Available, AvailablePercent, AvailableBar, memory?.AvailableBytes, memory?.TotalBytes);
+            ApplyMemoryRow(Cached, CachedPercent, CachedBar, memory?.CachedBytes, memory?.TotalBytes);
+            ApplyMemoryRow(Free, FreePercent, FreeBar, memory?.FreeBytes, memory?.TotalBytes);
+            var swap = memory is { SwapUsedBytes: 0, SwapTotalBytes: 0 }
+                ? 0 : Display.Fraction(memory?.SwapUsedBytes, memory?.SwapTotalBytes);
+            Swap.Text = memory is { SwapUsedBytes: { } used, SwapTotalBytes: { } total }
+                ? Display.Of(used, total, sharedUnit: true) : "n/a";
+            SwapPercent.Text = Display.Percent(swap * 100);
+            SwapBar.Value = swap;
+            SwapBar.Fill = swap switch
+            {
+                > .95 => SwapCritical,
+                > .80 => SwapWarning,
+                _ => SpaceBar.DefaultFill
+            };
             var cache = memory?.CachedBytes;
             MemoryGraph.SetHistory(frame.Timestamp, frame.MemoryHistory,
                 frame.MemoryHistory.Select(p => new HistoryPoint(p.Timestamp, p.Value + cache)).ToArray(),
@@ -106,6 +154,34 @@ internal sealed partial class MainWindow : Window, IDashboardView
     }
 
     public void ShowError(string message) => Footer.Text = $"Monitoring failed. {message}";
+
+    private void UpdateClock() => Clock.Text = DateTime.Now.ToString("HH':'mm':'ss");
+
+    private void ChangeRefresh(int step)
+    {
+        var next = Math.Clamp(_refreshIndex + step, 0, RefreshIntervals.Length - 1);
+        if (next == _refreshIndex)
+            return;
+
+        _refreshIndex = next;
+        ShowRefresh();
+        RefreshChanged?.Invoke(Refresh);
+    }
+
+    private void ShowRefresh()
+    {
+        var interval = RefreshIntervals[_refreshIndex];
+        RefreshInterval.Text = interval.TotalSeconds < 1 ? $"{interval.TotalMilliseconds:F0} ms" : $"{interval.TotalSeconds:F0} s";
+        FasterRefresh.IsEnabled = _refreshIndex > 0;
+        SlowerRefresh.IsEnabled = _refreshIndex < RefreshIntervals.Length - 1;
+    }
+
+    private static void ApplyMemoryRow(TextBlock size, TextBlock percent, SpaceBar bar, ulong? bytes, ulong? total)
+    {
+        size.Text = Display.Bytes(bytes);
+        bar.Value = Display.Fraction(bytes, total);
+        percent.Text = Display.Percent(bar.Value * 100);
+    }
 
     private void UpdateMachine(DashboardFrame frame)
     {
@@ -141,12 +217,12 @@ internal sealed partial class MainWindow : Window, IDashboardView
 
     private void ApplyVolumes(ImmutableSortedDictionary<string, VolumeUsage> volumes)
     {
-        var tall = volumes.Count <= (_wide || _narrow ? 6 : 1);
+        var tall = volumes.Count <= (_wide ? 6 : 1);
         Volumes.ItemsSource = volumes.Values.Select(volume => new VolumeRow(
             volume.Name ?? volume.Id, Display.Of(volume.UsedBytes, volume.TotalBytes),
-            volume.TotalBytes is > 0 && volume.UsedBytes is { } used ? (double)used / volume.TotalBytes.Value : null,
+            Display.Fraction(volume.UsedBytes, volume.TotalBytes),
             Display.RateNumber(volume.ReadPerSecond, _diskScale), Display.RateNumber(volume.WrittenPerSecond, _diskScale),
-            Display.Percent(volume.BusyPercent), tall)).ToArray();
+            volume.BusyPercent / 100, tall)).ToArray();
     }
 
     private static double SetTraffic(HistoryGraph graph, TextBlock peak, long timestamp,
@@ -185,20 +261,21 @@ internal sealed partial class MainWindow : Window, IDashboardView
         StageContent.Spacing = wide ? 21 : 12;
         OsName.FontSize = big ? 30 : wide ? 27 : 23;
         MachineFacts.Spacing = slim ? 18 : wide ? 36 : 24;
-        Place(MachineFacts, slim ? 1 : 0, slim ? 0 : 1, slim ? 2 : 1);
-        MachineFacts.Margin = slim ? new Thickness(0, 8, 0, 0) : default;
+        var factsBelow = width < 760;
+        Place(MachineFacts, factsBelow ? 1 : 0, factsBelow ? 0 : 1, factsBelow ? 3 : 1);
+        MachineFacts.Margin = factsBelow ? new Thickness(0, 8, 0, 0) : default;
         var legendBelow = width < 700;
         Place(CpuLegend, legendBelow ? 1 : 0, legendBelow ? 0 : 1, legendBelow ? 2 : 1);
         CpuLegend.Margin = legendBelow ? new Thickness(0, 5, 0, 0) : default;
-        CpuModel.MaxWidth = width - (legendBelow ? 70 : 448);
+        CpuModel.MaxWidth = width - (legendBelow ? 196 : 532);
 
         var nowWidth = big ? 312 : wide ? 248 : narrow ? 116 : 202;
         var totalHeight = big ? 104 : wide ? 84 : narrow ? 56 : 54;
-        var budget = narrow ? 240 : wide ? Math.Max(120, Math.Round(height * .456 - 156)) :
-            Math.Clamp(Math.Round(height * .4 - 160), 112, 240);
+        var budget = narrow ? 220 : wide ? Math.Max(120, Math.Round(height * .456 - 164)) :
+            Math.Clamp(Math.Round(height * .4 - 180), 112, 240);
         CpuTotal.FontSize = big ? 104 : wide ? 82 : narrow ? 37 : 60;
         CpuTotal.LineHeight = totalHeight;
-        CpuTotalRow.Height = totalHeight;
+        CpuGraph.Height = totalHeight;
         foreach (var grid in new[] { CpuTotalRow, CpuCaption })
             grid.ColumnDefinitions[2].Width = new GridLength(nowWidth - CoreHistoryGraph.Gap);
         Cores.Configure((int)budget, narrow, nowWidth);
@@ -210,17 +287,18 @@ internal sealed partial class MainWindow : Window, IDashboardView
         Bench.RowSpacing = wide ? 18 : narrow ? 16 : 12;
         var side = Math.Round(Math.Clamp(width * .215, width < 1320 ? 268 : 288, 430));
         Bench.ColumnDefinitions = new ColumnDefinitions(wide ? $"*,{side:F0},{side:F0}" : slim ? "*" : narrow ? "*,*" : "*,320");
-        Bench.RowDefinitions = new RowDefinitions(wide ? "4*,5*" : slim ? "Auto,Auto,Auto,Auto" : narrow ? "Auto,Auto,Auto" : "116,*,*");
+        Bench.RowDefinitions = new RowDefinitions(wide ? "*,*" : slim ? "Auto,Auto,Auto,Auto" : narrow ? "Auto,Auto,Auto" : "164,*,*");
         Place(ProcessPanel, narrow ? slim ? 3 : 2 : 0, 0, narrow && !slim ? 2 : 1, wide ? 2 : narrow ? 1 : 3);
         Place(MemoryPanel, 0, narrow ? 0 : 1);
         Place(NetworkPanel, slim || !narrow ? 1 : 0, slim ? 0 : 1);
         Place(DiskPanel, wide ? 0 : slim || !narrow ? 2 : 1, wide ? 2 : narrow ? 0 : 1, narrow && !slim ? 2 : 1, wide ? 2 : 1);
 
         ProcessPanel.Height = narrow ? 310 : double.NaN;
-        MemoryPanel.Height = narrow ? 160 : double.NaN;
+        MemoryPanel.Height = narrow ? 178 : double.NaN;
         NetworkPanel.Height = narrow ? 160 : double.NaN;
         DiskPanel.Height = narrow ? 195 : double.NaN;
-        MemoryGraph.MinHeight = NetworkGraph.MinHeight = wide && height >= 880 || narrow ? 56 : 32;
+        MemoryGraph.MinHeight = narrow || wide && height >= 880 ? 42 : 32;
+        NetworkGraph.MinHeight = wide && height >= 880 || narrow ? 56 : 32;
         DiskGraph.Height = big ? 120 : wide ? height >= 880 ? 95 : 65 : narrow ? 56 : 32;
 
         ProcessPanel.SetWidth(width);
@@ -239,20 +317,22 @@ internal sealed partial class MainWindow : Window, IDashboardView
 
 internal sealed record InterfaceRow(string Name, string In, string Out, string Errors, string Drops);
 
-internal sealed record VolumeRow(string Name, string Space, double? Fraction, string Read, string Write, string Busy, bool Tall)
+internal sealed record VolumeRow(string Name, string Space, double? Fraction, string Read, string Write, double? BusyFraction, bool Tall)
 {
     public string Description => $"{Name} · {Space}";
     public bool Compact => !Tall;
     public string Percent => Display.Percent(Fraction * 100);
+    public string Busy => Display.Percent(BusyFraction * 100);
 }
 
 internal sealed class SpaceBar : Control
 {
     public static readonly StyledProperty<double?> ValueProperty = AvaloniaProperty.Register<SpaceBar, double?>(nameof(Value));
     private static readonly IBrush Track = HistoryGraph.Brush("#21404a");
-    private static readonly IBrush Used = HistoryGraph.Brush("#a9bec5");
+    public static readonly IBrush DefaultFill = HistoryGraph.Brush("#a9bec5");
+    public static readonly StyledProperty<IBrush> FillProperty = AvaloniaProperty.Register<SpaceBar, IBrush>(nameof(Fill), DefaultFill);
 
-    static SpaceBar() => AffectsRender<SpaceBar>(ValueProperty);
+    static SpaceBar() => AffectsRender<SpaceBar>(ValueProperty, FillProperty);
 
     public double? Value
     {
@@ -260,11 +340,17 @@ internal sealed class SpaceBar : Control
         set => SetValue(ValueProperty, value);
     }
 
+    public IBrush Fill
+    {
+        get => GetValue(FillProperty);
+        set => SetValue(FillProperty, value);
+    }
+
     public override void Render(DrawingContext context)
     {
         var track = new Rect(Bounds.Size);
         context.DrawRectangle(Track, null, track, 3, 3);
         if (Value is { } value)
-            context.DrawRectangle(Used, null, track.WithWidth(track.Width * Math.Clamp(value, 0, 1)), 3, 3);
+            context.DrawRectangle(Fill, null, track.WithWidth(track.Width * Math.Clamp(value, 0, 1)), 3, 3);
     }
 }

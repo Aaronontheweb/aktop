@@ -7,11 +7,24 @@ namespace Aktop.Actors;
 
 // None of these actors overrides SupervisorStrategy. Akka's default already restarts
 // a child that throws, and stops a child that fails while it is starting.
-internal sealed class SamplersSupervisor(ReaderSet readers, IActorRef dashboard, PollingOptions options) : ReceiveActor
+internal sealed class SamplersSupervisor : ReceiveActor
 {
-    protected override void PreStart()
+    private SetRefreshInterval _refresh = SetRefreshInterval.Default;
+
+    public SamplersSupervisor(ReaderSet readers, IActorRef dashboard, PollingOptions options)
     {
+        Receive<SetRefreshInterval>(change =>
+        {
+            _refresh = change;
+            foreach (var child in Context.GetChildren())
+                child.Tell(change, Self);
+        });
+        Receive<GetRefreshInterval>(_ => Sender.Tell(_refresh, Self));
+
         Context.ActorOf(Props.Create<CpuSampler>(readers.Cpu, dashboard, options.Cpu), "cpu");
+        Context.ActorOf(Props.Create<CpuClockSampler>(readers.CpuClock, dashboard, options.CpuSensors), "cpu-clock");
+        Context.ActorOf(Props.Create<LoadAverageSampler>(readers.LoadAverage, dashboard, options.CpuSensors), "load-average");
+        Context.ActorOf(Props.Create<CpuTemperatureSampler>(readers.CpuTemperature, dashboard, options.CpuSensors), "cpu-temperature");
         Context.ActorOf(Props.Create<MemorySampler>(readers.Memory, dashboard, options.Memory), "memory");
         Context.ActorOf(Props.Create<NetworkSampler>(readers.Network, dashboard, options.Network), "network");
         Context.ActorOf(Props.Create<VolumeScanner>(readers.Volumes, dashboard, options), "disks");
@@ -29,7 +42,7 @@ internal sealed class VolumeScanner(IVolumeReader reader, IActorRef dashboard, P
             // Volume identifiers may contain any path character, including slashes.
             var name = "volume-" + Convert.ToHexString(Encoding.UTF8.GetBytes(id));
             if (Context.Child(name).IsNobody())
-                Context.ActorOf(Props.Create<VolumeSampler>(reader, id, dashboard, options.Volume), name);
+                Context.ActorOf(Props.Create<VolumeSampler>(reader, id, dashboard, options.Volume, Refresh), name);
         }
         return true;
     }
@@ -48,7 +61,7 @@ internal sealed class ProcessScanner(IProcessReader reader, IActorRef dashboard,
         {
             var name = pid.ToString(CultureInfo.InvariantCulture);
             if (Context.Child(name).IsNobody())
-                Context.ActorOf(Props.Create<ProcessSampler>(reader, pid, dashboard, options.Process), name);
+                Context.ActorOf(Props.Create<ProcessSampler>(reader, pid, dashboard, options.Process, Refresh), name);
         }
         return true;
     }

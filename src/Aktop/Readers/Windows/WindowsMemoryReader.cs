@@ -33,7 +33,30 @@ internal sealed partial class WindowsMemoryReader : IMemoryReader
         }
 
         // Commit counters include allocations that have never been paged out.
-        return new MemoryReading(used, total, null, null, available, cached);
+        return new MemoryReading(used, total, null, null, available, cached, ReadFreeBytes());
+    }
+
+    private static unsafe ulong? ReadFreeBytes()
+    {
+        if (PdhOpenQuery(null, 0, out var query) != 0)
+            return null;
+
+        try
+        {
+            // AvailablePhysical includes standby cache. The local counter measures just free and zeroed pages.
+            const uint formatLarge = 0x400;
+            if (PdhAddEnglishCounter(query, @"\Memory\Free & Zero Page List Bytes", 0, out var counter) != 0 ||
+                PdhCollectQueryData(query) != 0 ||
+                PdhGetFormattedCounterValue(counter, formatLarge, null, out var value) != 0 ||
+                value.Status is not (0 or 1) || value.Bytes < 0)
+                return null;
+
+            return (ulong)value.Bytes;
+        }
+        finally
+        {
+            PdhCloseQuery(query);
+        }
     }
 
     // MEMORYSTATUSEX
@@ -71,9 +94,32 @@ internal sealed partial class WindowsMemoryReader : IMemoryReader
         public uint ThreadCount;
     }
 
+    // PDH_FMT_COUNTERVALUE with its LONGLONG union member.
+    [StructLayout(LayoutKind.Explicit, Size = 16)]
+    private struct PdhCounterValue
+    {
+        [FieldOffset(0)] public uint Status;
+        [FieldOffset(8)] public long Bytes;
+    }
+
     [LibraryImport("kernel32.dll", SetLastError = true)]
     private static partial int GlobalMemoryStatusEx(ref MemoryStatus status);
 
     [LibraryImport("psapi.dll", SetLastError = true)]
     private static partial int GetPerformanceInfo(out PerformanceInformation information, uint size);
+
+    [LibraryImport("pdh.dll", EntryPoint = "PdhOpenQueryW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial uint PdhOpenQuery(string? source, nuint userData, out nint query);
+
+    [LibraryImport("pdh.dll", EntryPoint = "PdhAddEnglishCounterW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial uint PdhAddEnglishCounter(nint query, string path, nuint userData, out nint counter);
+
+    [LibraryImport("pdh.dll")]
+    private static partial uint PdhCollectQueryData(nint query);
+
+    [LibraryImport("pdh.dll")]
+    private static unsafe partial uint PdhGetFormattedCounterValue(nint counter, uint format, uint* type, out PdhCounterValue value);
+
+    [LibraryImport("pdh.dll")]
+    private static partial uint PdhCloseQuery(nint query);
 }

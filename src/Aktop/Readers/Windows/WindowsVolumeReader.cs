@@ -82,12 +82,13 @@ internal sealed partial class WindowsVolumeReader : IVolumeReader
         else if (VolumeWentAway(nameof(GetDiskFreeSpaceEx)))
             return Gone.Instance;
 
-        var (read, written) = ReadIo(id);
+        var (read, written, idle) = ReadIo(id);
+        var timestamp = Stopwatch.GetElapsedTime(0);
         if (GetDriveType(id) != DriveFixed)
             return Gone.Instance;
 
-        // QueryTime uses the system clock. IdleTime alone cannot give a monotonic busy counter.
-        return new VolumeCounters(Stopwatch.GetElapsedTime(0), instanceId, label, used, total, read, written, null);
+        // Keep the monotonic sample time. The sampler subtracts the idle delta from the elapsed interval.
+        return new VolumeCounters(timestamp, instanceId, label, used, total, read, written, null, idle);
     }
 
     private static bool VolumeWentAway(string operation)
@@ -104,26 +105,27 @@ internal sealed partial class WindowsVolumeReader : IVolumeReader
         error is FileNotFound or PathNotFound or InvalidDrive or NotReady or DeviceDoesNotExist
             or NoSuchDevice or NoMediaInDrive or DeviceNotConnected;
 
-    private static unsafe (ulong? Read, ulong? Written) ReadIo(string root)
+    private static unsafe (ulong? Read, ulong? Written, TimeSpan? Idle) ReadIo(string root)
     {
         using var volume = CreateFile($@"\\.\{root.TrimEnd('\\')}", 0, FileShareRead | FileShareWrite,
             0, OpenExisting, 0, 0);
         if (volume.IsInvalid)
         {
             CheckIoFailure(nameof(CreateFile));
-            return (null, null);
+            return (null, null, null);
         }
 
         if (DeviceIoControl(volume, IoctlDiskPerformance, 0, 0, out var performance,
                 (uint)sizeof(DiskPerformance), out var bytes, 0) == 0)
         {
             CheckIoFailure(nameof(DeviceIoControl));
-            return (null, null);
+            return (null, null, null);
         }
         if (bytes < sizeof(DiskPerformance))
             throw new InvalidOperationException($"Unexpected disk performance information length: {bytes}.");
 
-        return ((ulong)performance.BytesRead, (ulong)performance.BytesWritten);
+        return ((ulong)performance.BytesRead, (ulong)performance.BytesWritten,
+            performance.IdleTime >= 0 ? TimeSpan.FromTicks(performance.IdleTime) : null);
     }
 
     private static void CheckIoFailure(string operation)

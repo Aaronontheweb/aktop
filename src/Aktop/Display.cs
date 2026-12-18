@@ -12,6 +12,9 @@ internal static class Display
     public static string Count(double? value) => value is { } number ? $"{number:N0}" : "n/a";
     public static string Bytes(double? value) => value is { } number ? Size(number) : "n/a";
     public static string Rate(double? value) => value is { } number ? Size(number) + "/s" : "n/a";
+    public static string Gigahertz(double? megahertz) => megahertz is { } value ? $"{value / 1000:F1} GHz" : "n/a";
+    public static string Celsius(double? celsius) => celsius is { } value ? $"{value:F0} °C" : "n/a";
+    public static double? Fraction(ulong? part, ulong? total) => total > 0 ? (double?)part / total : null;
 
     public static double? Io(ProcessUsage process) => (process.ReadPerSecond, process.WrittenPerSecond) switch
     {

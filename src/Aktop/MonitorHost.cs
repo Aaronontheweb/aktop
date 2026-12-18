@@ -22,7 +22,8 @@ internal static class MonitorHost
         {
             var dashboard = system.ActorOf(Props.Create<Dashboard>(options.Frame), "dashboard");
             registry.Register<Dashboard>(dashboard);
-            system.ActorOf(Props.Create<SamplersSupervisor>(readers, dashboard, options), "samplers");
+            var samplers = system.ActorOf(Props.Create<SamplersSupervisor>(readers, dashboard, options), "samplers");
+            registry.Register<SamplersSupervisor>(samplers);
         });
     }
 }

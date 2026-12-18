@@ -53,12 +53,13 @@ public sealed class MacOSReadingSpecs
         const ulong pageSize = 16_384;
         var vm = new MacOSVmStatistics
         {
-            Internal = anonymous, Purgeable = purgeable, Wired = wired, External = external, Compressor = compressed
+            Internal = anonymous, Purgeable = purgeable, Wired = wired, External = external, Compressor = compressed,
+            Free = 12, Speculative = 4
         };
         var swap = new MacOSSwapUsage { Used = 1_024, Total = 8_192 };
 
         Assert.Equal(new MemoryReading(used * pageSize, 100 * pageSize, 1_024, 8_192,
-                available * pageSize, cached * pageSize),
+                available * pageSize, cached * pageSize, 8 * pageSize),
             MacOSMemory.Calculate(vm, pageSize, 100 * pageSize, swap));
     }
 

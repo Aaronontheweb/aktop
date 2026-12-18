@@ -87,6 +87,34 @@ public sealed class MonitorSpecs(ITestOutputHelper output) : Akka.Hosting.TestKi
     }
 
     [Fact]
+    public async Task A_process_created_after_a_refresh_change_inherits_the_scaled_interval()
+    {
+        var change = new SetRefreshInterval(TimeSpan.FromSeconds(5));
+        var scanner = await Resolve("/user/samplers/processes");
+        ActorRegistry.Get<SamplersSupervisor>().Tell(change, TestActor);
+        await AwaitAssertAsync(async () =>
+        {
+            var setting = await scanner.Ask<SetRefreshInterval>(GetRefreshInterval.Instance, Wait, Cancel);
+            Assert.Equal(change, setting);
+        }, Wait, cancellationToken: Cancel);
+
+        var reads = CreateTestProbe();
+        _readers.Process = _ =>
+        {
+            var now = Stopwatch.GetTimestamp();
+            reads.Ref.Tell(now);
+            return FakeReaders.ProcessSample(1, FakeReaders.Start, "worker", 0);
+        };
+        _readers.ProcessList = () => [45];
+
+        var first = await reads.ExpectMsgAsync<long>(Wait, cancellationToken: Cancel);
+        var second = await reads.ExpectMsgAsync<long>(Wait, cancellationToken: Cancel);
+        var process = await Resolve("/user/samplers/processes/45");
+        Assert.Equal(change, await process.Ask<SetRefreshInterval>(GetRefreshInterval.Instance, Wait, Cancel));
+        Assert.True(Stopwatch.GetElapsedTime(first, second) >= change.Scale(Fast.Process) - TimeSpan.FromMilliseconds(20));
+    }
+
+    [Fact]
     public async Task A_reused_pid_gets_a_new_actor_with_a_fresh_baseline()
     {
         var oldReads = 0;

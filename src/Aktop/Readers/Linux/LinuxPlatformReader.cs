@@ -19,6 +19,9 @@ internal sealed class LinuxPlatformReader : IPlatformReader
             Limits =
             [
                 "Disk I/O of other users' processes shows n/a without extra rights.",
+                "CPU speed shows n/a when neither cpufreq nor /proc/cpuinfo reports it.",
+                "CPU temperatures need readable coretemp, k10temp or zenpower sensors. Unmapped sensors only contribute to the package peak.",
+                "Disk busy time needs readable block-device statistics.",
                 "Network use per process needs extra rights, so aktop leaves it out."
             ]
         };

@@ -28,16 +28,36 @@
     <Style Selector="TextBlock.ellipsis">
       <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
+    <Style Selector="Button.refresh">
+      <Setter Property="Background" Value="#21404a" />
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Height" Value="24" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
   </Window.Styles>
 
   <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
     <Grid x:Name="DashboardLayout" RowDefinitions="Auto,*,Auto">
       <Border x:Name="Stage" Background="#0b1a20">
         <StackPanel x:Name="StageContent">
-          <Grid x:Name="MachineHeader" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="18">
+          <Grid x:Name="MachineHeader" ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="18">
             <StackPanel>
               <TextBlock x:Name="OsName" FontWeight="SemiBold" TextWrapping="Wrap" />
               <TextBlock x:Name="Kernel" FontSize="14" Classes="secondary" TextWrapping="Wrap" />
+            </StackPanel>
+            <StackPanel x:Name="RefreshControls" Grid.Column="2" Orientation="Horizontal" Spacing="10"
+                        VerticalAlignment="Bottom">
+              <TextBlock x:Name="Clock" Classes="fact" Width="70" TextAlignment="Right"
+                         VerticalAlignment="Center" AutomationProperties.Name="Local time" />
+              <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                <Button x:Name="FasterRefresh" Classes="refresh" Content="−" AutomationProperties.Name="Decrease refresh interval"
+                        ToolTip.Tip="Decrease refresh interval" />
+                <TextBlock x:Name="RefreshInterval" Width="46" TextAlignment="Center" VerticalAlignment="Center"
+                           AutomationProperties.Name="Refresh interval" />
+                <Button x:Name="SlowerRefresh" Classes="refresh" Content="+" AutomationProperties.Name="Increase refresh interval"
+                        ToolTip.Tip="Increase refresh interval" />
+              </StackPanel>
             </StackPanel>
             <StackPanel x:Name="MachineFacts" Grid.Column="1" Orientation="Horizontal"
                         VerticalAlignment="Bottom" Spacing="30">
@@ -51,6 +71,9 @@
             <Grid x:Name="CpuHeading" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,8" ColumnSpacing="8">
               <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <TextBlock x:Name="CpuModel" Classes="heading ellipsis" AutomationProperties.Name="CPU model" />
+                <TextBlock x:Name="CpuClock" Text="n/a" VerticalAlignment="Center" Classes="secondary"
+                           AutomationProperties.Name="CPU clock speed" />
+                <TextBlock x:Name="CpuTemperature" Text="Temp n/a" VerticalAlignment="Center" Classes="secondary" />
                 <TextBlock x:Name="LimitsNote" Classes="small" Text="&#9432;" VerticalAlignment="Center" Cursor="Hand" />
               </StackPanel>
               <StackPanel x:Name="CpuLegend" Grid.Column="1" Orientation="Horizontal" Spacing="14"
@@ -78,13 +101,16 @@
                 </StackPanel>
               </StackPanel>
             </Grid>
-            <Grid x:Name="CpuTotalRow" ColumnDefinitions="36,*,224" ColumnSpacing="12" Margin="0,0,0,6">
+            <Grid x:Name="CpuTotalRow" ColumnDefinitions="36,*,224" RowDefinitions="Auto,Auto"
+                  ColumnSpacing="12" Margin="0,0,0,6">
               <Grid RowDefinitions="*,*">
                 <TextBlock Classes="small" Text="100%" TextAlignment="Right" />
                 <TextBlock Classes="small" Grid.Row="1" Text="All" TextAlignment="Right" VerticalAlignment="Bottom" />
               </Grid>
               <local:HistoryGraph x:Name="CpuGraph" Kind="Cpu" Grid.Column="1" AutomationProperties.Name="Total CPU history" />
               <TextBlock x:Name="CpuTotal" Grid.Column="2" FontWeight="SemiBold" VerticalAlignment="Bottom" Text="n/a" />
+              <TextBlock x:Name="CpuLoad" Grid.Row="1" Grid.Column="2" Classes="small" TextWrapping="Wrap"
+                         IsVisible="False" Margin="0,2,0,0" AutomationProperties.Name="Load average, 1, 5 and 15 minutes" />
             </Grid>
             <local:CoreHistoryGraph x:Name="Cores" AutomationProperties.Name="Per-core CPU history" />
             <Grid x:Name="CpuCaption" ColumnDefinitions="36,*,224" ColumnSpacing="12" Margin="0,5,0,0">
@@ -111,15 +137,32 @@
           </Grid>
           <local:HistoryGraph x:Name="MemoryGraph" Kind="Memory" Grid.Row="1" MinHeight="32" MaxHeight="150"
                               VerticalAlignment="Stretch" AutomationProperties.Name="Memory history" />
-          <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="7" RowSpacing="4">
-            <StackPanel Orientation="Horizontal" Spacing="5"><Border Width="10" Height="10" CornerRadius="2" Background="#9887ef" /><TextBlock Text="Used" Classes="secondary" /></StackPanel>
-            <TextBlock x:Name="Used" Grid.Column="1" TextAlignment="Right" Text="n/a" />
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5"><Border Width="10" Height="10" CornerRadius="2" Background="#6353b5" /><TextBlock Text="Cached" Classes="secondary" /></StackPanel>
-            <TextBlock x:Name="Cached" Grid.Column="3" TextAlignment="Right" Text="n/a" />
-            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="5"><Border Width="10" Height="10" CornerRadius="2" BorderBrush="#56737e" BorderThickness="1" /><TextBlock Text="Available" Classes="secondary" /></StackPanel>
-            <TextBlock x:Name="Available" Grid.Column="1" Grid.Row="1" TextAlignment="Right" Text="n/a" />
-            <TextBlock Grid.Row="1" Grid.Column="2" Text="Swap" Classes="secondary" />
-            <TextBlock x:Name="Swap" Grid.Column="3" Grid.Row="1" TextAlignment="Right" Text="n/a" />
+          <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto,40" RowDefinitions="Auto,Auto,Auto,Auto,Auto"
+                ColumnSpacing="7" RowSpacing="3">
+            <TextBlock Text="Used" Classes="small" />
+            <local:SpaceBar x:Name="UsedBar" Grid.Column="1" Height="5" Fill="#9887ef" />
+            <TextBlock x:Name="Used" Grid.Column="2" Classes="small metric" Text="n/a" />
+            <TextBlock x:Name="UsedPercent" Grid.Column="3" Classes="small metric" Text="n/a" />
+
+            <TextBlock Grid.Row="1" Text="Available" Classes="small" />
+            <local:SpaceBar x:Name="AvailableBar" Grid.Row="1" Grid.Column="1" Height="5" />
+            <TextBlock x:Name="Available" Grid.Row="1" Grid.Column="2" Classes="small metric" Text="n/a" />
+            <TextBlock x:Name="AvailablePercent" Grid.Row="1" Grid.Column="3" Classes="small metric" Text="n/a" />
+
+            <TextBlock Grid.Row="2" Text="Cached" Classes="small" />
+            <local:SpaceBar x:Name="CachedBar" Grid.Row="2" Grid.Column="1" Height="5" Fill="#6353b5" />
+            <TextBlock x:Name="Cached" Grid.Row="2" Grid.Column="2" Classes="small metric" Text="n/a" />
+            <TextBlock x:Name="CachedPercent" Grid.Row="2" Grid.Column="3" Classes="small metric" Text="n/a" />
+
+            <TextBlock Grid.Row="3" Text="Free" Classes="small" />
+            <local:SpaceBar x:Name="FreeBar" Grid.Row="3" Grid.Column="1" Height="5" Fill="#56737e" />
+            <TextBlock x:Name="Free" Grid.Row="3" Grid.Column="2" Classes="small metric" Text="n/a" />
+            <TextBlock x:Name="FreePercent" Grid.Row="3" Grid.Column="3" Classes="small metric" Text="n/a" />
+
+            <TextBlock Grid.Row="4" Text="Swap" Classes="small" Margin="0,3,0,0" />
+            <local:SpaceBar x:Name="SwapBar" Grid.Row="4" Grid.Column="1" Height="5" Margin="0,3,0,0" />
+            <TextBlock x:Name="Swap" Grid.Row="4" Grid.Column="2" Classes="small metric" Text="n/a" Margin="0,3,0,0" />
+            <TextBlock x:Name="SwapPercent" Grid.Row="4" Grid.Column="3" Classes="small metric" Text="n/a" Margin="0,3,0,0" />
           </Grid>
         </Grid>
 
@@ -161,7 +204,7 @@
           </Grid>
           <local:HistoryGraph x:Name="DiskGraph" Kind="Traffic" Grid.Row="1" MinHeight="32" MaxHeight="150"
                               AutomationProperties.Name="Disk history, reads above the line and writes below" />
-          <Grid Grid.Row="2" ColumnDefinitions="*,58,58,42">
+          <Grid Grid.Row="2" ColumnDefinitions="*,52,54,50">
             <TextBlock Classes="small" Text="Space used" />
             <TextBlock Classes="small metric" Grid.Column="1" Text="↓ Read" Foreground="#12a58f" />
             <TextBlock Classes="small metric" Grid.Column="2" Text="↑ Write" Foreground="#9be8d9" />
@@ -171,7 +214,7 @@
             <ItemsControl x:Name="Volumes">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="local:VolumeRow">
-                  <Grid ColumnDefinitions="*,58,58,42" MinHeight="25" Margin="0,0,0,4">
+                  <Grid ColumnDefinitions="*,52,54,50" MinHeight="25" Margin="0,0,0,4">
                     <StackPanel Margin="0,0,8,0" Spacing="2" VerticalAlignment="Center"
                                 IsVisible="{Binding Tall}" ToolTip.Tip="{Binding Description}">
                       <TextBlock Classes="ellipsis" Text="{Binding Name}" />
@@ -186,7 +229,10 @@
                     </Grid>
                     <TextBlock Grid.Column="1" Classes="metric" Text="{Binding Read}" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="2" Classes="metric" Text="{Binding Write}" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="3" Classes="metric" Text="{Binding Busy}" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="3" Spacing="2" VerticalAlignment="Center" Margin="6,0,0,0">
+                      <TextBlock Classes="metric" Text="{Binding Busy}" />
+                      <local:SpaceBar x:Name="BusyBar" Value="{Binding BusyFraction}" Height="5" Fill="#12a58f" />
+                    </StackPanel>
                   </Grid>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>

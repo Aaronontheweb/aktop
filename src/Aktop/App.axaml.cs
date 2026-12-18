@@ -64,7 +64,9 @@ internal sealed partial class App(long startedAt) : Application
                     }));
 
                 var system = host.Services.GetRequiredService<ActorSystem>();
-                var dashboard = host.Services.GetRequiredService<ActorRegistry>().Get<Dashboard>();
+                var registry = host.Services.GetRequiredService<ActorRegistry>();
+                var dashboard = registry.Get<Dashboard>();
+                var samplers = registry.Get<SamplersSupervisor>();
                 // Actor creation captures the UI thread's synchronization context for the dispatcher.
                 var windowActor = system.ActorOf(WindowActor.CreateProps(window, dashboard), "window");
 
@@ -77,6 +79,9 @@ internal sealed partial class App(long startedAt) : Application
                 }
 
                 window.PropertyChanged += OnWindowStateChanged;
+                void OnRefreshChanged(SetRefreshInterval change) => samplers.Tell(change);
+                window.RefreshChanged += OnRefreshChanged;
+                OnRefreshChanged(window.Refresh);
                 try
                 {
                     await closing;
@@ -84,6 +89,7 @@ internal sealed partial class App(long startedAt) : Application
                 finally
                 {
                     window.PropertyChanged -= OnWindowStateChanged;
+                    window.RefreshChanged -= OnRefreshChanged;
                 }
             }
             finally

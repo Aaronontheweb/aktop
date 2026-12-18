@@ -13,6 +13,9 @@ internal sealed record DashboardFrame
     public long Sequence { get; init; }
     public long Timestamp { get; init; }
     public CpuUsage? Cpu { get; init; }
+    public double? CpuMegahertz { get; init; }
+    public LoadAverage? LoadAverage { get; init; }
+    public CpuTemperatures Temperatures { get; init; } = CpuTemperatures.Unavailable;
     public MemoryReading? Memory { get; init; }
     public NetworkUsage? Network { get; init; }
     public ImmutableSortedDictionary<string, VolumeUsage> Volumes { get; init; } =
@@ -46,6 +49,9 @@ internal sealed record DashboardState
     public DashboardState Record(SamplerReading reading, long now) => reading switch
     {
         CpuUsage cpu => Update(Data with { Cpu = cpu, CpuHistory = Trim(Data.CpuHistory, now, static p => p.Timestamp).Add(new(now, cpu)) }),
+        CpuClockSample clock => Update(Data with { CpuMegahertz = clock.Megahertz }),
+        LoadAverageSample load => Update(Data with { LoadAverage = load.Reading }),
+        CpuTemperatureSample temperature => Update(Data with { Temperatures = temperature.Reading }),
         MemorySample memory => Update(Data with
         {
             Memory = memory.Reading, MemoryHistory = Trim(Data.MemoryHistory, now, static p => p.Timestamp).Add(new(now, memory.Reading.UsedBytes))

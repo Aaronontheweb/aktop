@@ -11,6 +11,7 @@ If one OS call returns every item, that is one actor and the items are rows in i
 | Source | Actors | Why |
 |---|---|---|
 | CPU | 1 | One call returns every core. Per-core actors would split one reading into N messages. |
+| CPU clock, load average, temperatures | 1 each | They use independent OS calls and can fail separately. |
 | Memory | 1 | One call. |
 | Network | 1 | One call returns the table of interfaces. |
 | Disks | 1 scanner, 1 per volume | Each volume is queried by itself. A stuck or ejected drive should hold up only its own actor. |
@@ -26,6 +27,9 @@ flowchart TD
   user["/user"] --> samplers
   user --> dashboard
   samplers --> cpu
+  samplers --> clock["CPU clock"]
+  samplers --> load["load average"]
+  samplers --> temperature["CPU temperatures"]
   samplers --> memory
   samplers --> network
   samplers --> disks
@@ -48,7 +52,7 @@ Each actor owns its own, through `IWithTimers`. There is no central clock.
 
 | Actor | Its timer drives | Proposed interval |
 |---|---|---|
-| CPU, memory, network | its own read | 1 s |
+| CPU, CPU clock, load average, temperatures, memory, network | its own read | 1 s |
 | Each volume | its own read | 2 s |
 | Each process | its own read | 2 s, first tick at a random offset |
 | Disk scanner | listing volumes | 5 s |
@@ -58,7 +62,9 @@ Each actor owns its own, through `IWithTimers`. There is no central clock.
 - A slow or stuck read delays only its own actor. A central clock would keep queueing ticks behind it.
 - Akka ties a timer to the actor's life. It is cancelled when the actor stops or restarts, and `PreStart` starts it again.
 - The random offset spreads the process reads out, so they do not all land on the same moment.
+- The header offers 500 ms, 1 s, 2 s and 5 s. The selection scales the polling intervals in the table. Samplers restart their own timers on receipt of the change, and scanners pass it to current and future children.
 - Samplers and the dashboard run at separate rates. Reading faster does not redraw faster.
+- The dashboard keeps sixty seconds of history by timestamp. The header clock updates on the UI thread once a second.
 
 The cost is one timer per process, which is small. In a throwaway AOT test, 2,000 actors that each ticked once a second used about 4% of one core.
 
@@ -97,8 +103,8 @@ The computer: platform (OS and version, architecture, CPU model), uptime, CPU, m
 
 | Area | Shown |
 |---|---|
-| CPU | total and per-core 60-second history, user and system split |
-| Memory | used, total, cached, available, swap, history |
+| CPU | total and per-core 60-second history, user and system split, clock speed, load average and temperatures |
+| Memory | history, used, available, cached and free as shares of total RAM, and a separate swap bar |
 | Network | bytes in and out per interface, errors, drops, total excluding loopback, history |
 | Disks | space used, read and write rate, busy percent, aggregate traffic history |
 | Each process | name, PID, owner, CPU and its last 30 samples, memory, I/O, threads |
@@ -116,7 +122,10 @@ The actor table holds on all three, going by the docs. None of these calls has b
 | Source | Linux | Windows | macOS |
 |---|---|---|---|
 | CPU | `/proc/stat` | `NtQuerySystemInformationEx`, once per processor group | `host_processor_info` |
-| Memory | `/proc/meminfo` | `GlobalMemoryStatusEx` | `host_statistics64`, `sysctl` |
+| CPU clock | `scaling_cur_freq`, then `/proc/cpuinfo` | `CallNtPowerInformation` | `hw.cpufrequency` on Intel |
+| Load average | `getloadavg` | unavailable | `getloadavg` |
+| CPU temperatures | `hwmon` | unavailable | unavailable |
+| Memory | `/proc/meminfo` | `GlobalMemoryStatusEx`, `GetPerformanceInfo`, PDH free pages counter | `host_statistics64`, `sysctl` |
 | Network | `/proc/net/dev` | `GetIfTable2` | `sysctl NET_RT_IFLIST2` |
 | Volume space | `statvfs` | `GetDiskFreeSpaceEx` | `statfs` |
 | Disk I/O | `/sys/class/block/<dev>/stat` | `IOCTL_DISK_PERFORMANCE` | IOKit |

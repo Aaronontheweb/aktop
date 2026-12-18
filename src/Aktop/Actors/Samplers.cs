@@ -5,7 +5,10 @@ using Aktop.Readers;
 namespace Aktop.Actors;
 
 internal sealed record CpuUsage(
-    double? TotalPercent, double? UserPercent, double? SystemPercent, ImmutableArray<CoreUsage> Cores) : SamplerReading;
+    double? TotalPercent, double? UserPercent, double? SystemPercent, ImmutableArray<CoreUsage> Cores) : SamplerReading
+{
+    public TimeSpan SampleInterval { get; init; } = TimeSpan.FromSeconds(1);
+}
 internal readonly record struct CoreUsage(string Id, double? Percent);
 internal sealed record MemorySample(MemoryReading Reading) : SamplerReading;
 internal sealed record NetworkUsage(
@@ -37,7 +40,7 @@ internal sealed class CpuSampler(ICpuReader reader, IActorRef dashboard, TimeSpa
             Percent(now, before),
             Share(now.User, before.User, now, before),
             Share(now.System, before.System, now, before),
-            cores.MoveToImmutable()));
+            cores.MoveToImmutable()) { SampleInterval = PollInterval });
         _previousTotal = reading.Total;
         _previousCores = reading.Cores.ToDictionary(core => core.Id, core => core.Time);
         return true;
@@ -101,8 +104,8 @@ internal sealed class NetworkSampler(INetworkReader reader, IActorRef dashboard,
 }
 
 internal sealed class VolumeSampler(
-    IVolumeReader reader, string id, IActorRef dashboard, TimeSpan interval)
-    : PollingActor(interval)
+    IVolumeReader reader, string id, IActorRef dashboard, TimeSpan interval, SetRefreshInterval refresh)
+    : PollingActor(interval, refresh)
 {
     // A restarted actor learns these again from its next read.
     private string? _instanceId;
@@ -126,7 +129,7 @@ internal sealed class VolumeSampler(
         dashboard.Tell(new VolumeUsage(id, reading.Name, reading.UsedBytes, reading.TotalBytes,
             Rates.PerSecond(reading.ReadBytes, _previous?.ReadBytes, elapsed),
             Rates.PerSecond(reading.WrittenBytes, _previous?.WrittenBytes, elapsed),
-            Rates.TimePercent(reading.BusyTime, _previous?.BusyTime, elapsed)));
+            Rates.BusyPercent(reading, _previous, elapsed)));
 
         _previous = reading;
         return true;
@@ -134,8 +137,8 @@ internal sealed class VolumeSampler(
 }
 
 internal sealed class ProcessSampler(
-    IProcessReader reader, int pid, IActorRef dashboard, TimeSpan interval)
-    : PollingActor(interval, TimeSpan.FromTicks(Random.Shared.NextInt64(1, interval.Ticks + 1)))
+    IProcessReader reader, int pid, IActorRef dashboard, TimeSpan interval, SetRefreshInterval refresh)
+    : PollingActor(interval, refresh, stagger: true)
 {
     // A restarted actor learns these again from its next read.
     private DateTimeOffset? _startTime;
@@ -182,4 +185,12 @@ internal static class Rates
         elapsed > TimeSpan.Zero && current is { } now && previous is { } before && now >= before
             ? (now - before) / elapsed * 100
             : null;
+
+    public static double? BusyPercent(VolumeCounters current, VolumeCounters? previous, TimeSpan elapsed)
+    {
+        var busy = current.BusyTime.HasValue
+            ? TimePercent(current.BusyTime, previous?.BusyTime, elapsed)
+            : 100 - TimePercent(current.IdleTime, previous?.IdleTime, elapsed);
+        return busy is { } percent ? Math.Clamp(percent, 0, 100) : null;
+    }
 }

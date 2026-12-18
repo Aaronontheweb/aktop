@@ -32,6 +32,51 @@ public sealed class DashboardStateSpecs
     }
 
     [Fact]
+    public void Independent_cpu_sensors_keep_their_latest_values_and_clear_unavailable_readings()
+    {
+        var load = new LoadAverage(.5, .7, 1);
+        var temperatures = new CpuTemperatures(ImmutableDictionary<string, double>.Empty.Add("0", 61), 59);
+        var (state, frame) = DashboardState.Empty
+            .Record(new CpuClockSample(3400), At(1))
+            .Record(new LoadAverageSample(load), At(2))
+            .Record(new CpuTemperatureSample(temperatures), At(3))
+            .TakeFrame(At(3));
+
+        Assert.Equal(3400, frame.CpuMegahertz);
+        Assert.Equal(load, frame.LoadAverage);
+        Assert.Equal(temperatures, frame.Temperatures);
+        Assert.Equal(61, frame.Temperatures.Hottest);
+        Assert.Empty(frame.CpuHistory);
+
+        var cleared = state.Record(new CpuClockSample(null), At(4))
+            .Record(new LoadAverageSample(null), At(5))
+            .Record(new CpuTemperatureSample(CpuTemperatures.Unavailable), At(6));
+        Assert.True(cleared.Changed);
+        var (_, next) = cleared.TakeFrame(At(6));
+        Assert.Null(next.CpuMegahertz);
+        Assert.Null(next.LoadAverage);
+        Assert.Null(next.Temperatures.Hottest);
+        Assert.Equal(3400, frame.CpuMegahertz);
+    }
+
+    [Fact]
+    public void Disk_busy_uses_counter_deltas_and_recovers_after_an_idle_counter_reset()
+    {
+        var first = new VolumeCounters(TimeSpan.FromSeconds(2), "disk", null, null, null, null, null, null,
+            IdleTime: TimeSpan.FromSeconds(1));
+        var next = first with { IdleTime = TimeSpan.FromSeconds(2.5) };
+        var elapsed = TimeSpan.FromSeconds(2);
+
+        Assert.Null(Rates.BusyPercent(first, null, elapsed));
+        Assert.Equal(25, Rates.BusyPercent(next, first, elapsed));
+        Assert.Null(Rates.BusyPercent(first, next, elapsed));
+        Assert.Equal(25, Rates.BusyPercent(next, first, elapsed));
+        Assert.Equal(0, Rates.BusyPercent(first with { IdleTime = TimeSpan.FromSeconds(3.01) }, first, elapsed));
+        Assert.Equal(75, Rates.BusyPercent(next with { BusyTime = TimeSpan.FromSeconds(1.5) },
+            first with { BusyTime = TimeSpan.Zero }, elapsed));
+    }
+
+    [Fact]
     public void History_older_than_sixty_seconds_drops_off_and_counts_as_a_change()
     {
         var (state, _) = DashboardState.Empty
