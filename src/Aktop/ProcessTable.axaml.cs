@@ -7,6 +7,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 
 namespace Aktop;
@@ -22,7 +23,7 @@ internal sealed partial class ProcessTable : UserControl
     private readonly Func<ProcessUsage, bool> _matches;
     private readonly (ProcessColumn Column, Button Header, string Label)[] _headers;
     private ImmutableSortedDictionary<int, ProcessUsage>? _processes;
-    private ImmutableDictionary<int, ImmutableList<HistoryPoint>>? _history;
+    private ImmutableDictionary<int, ImmutableArray<double?>> _history = ImmutableDictionary<int, ImmutableArray<double?>>.Empty;
     private ImmutableArray<ProcessTreeRow> _treeRows = [];
     private ProcessSort _sort = new(ProcessColumn.Cpu, Descending: true);
     private ProcessProfile _profile;
@@ -276,10 +277,8 @@ internal sealed partial class ProcessTable : UserControl
             if (tree && _treeRows[i].IsCollapsed)
                 continue;
             var pid = tree ? _treeRows[i].Process.Pid : _sorted[i].Pid;
-            if (_history?.GetValueOrDefault(pid) is not { } series)
-                continue;
-            foreach (var point in series)
-                peak = Math.Max(peak, point.Value ?? 0);
+            foreach (var point in _history.GetValueOrDefault(pid).AsSpan())
+                peak = Math.Max(peak, point ?? 0);
         }
 
         // Keep a stable collection of row slots. Avalonia only binds the realized containers and
@@ -294,7 +293,7 @@ internal sealed partial class ProcessTable : UserControl
             if (i == _slots.Count)
                 _slots.Add(new ProcessSlot(_profile));
             var slot = _slots[i];
-            var history = _history?.GetValueOrDefault(process.Pid);
+            var history = _history.GetValueOrDefault(process.Pid);
             if (tree)
                 slot.Set(_treeRows[i], history, peak, canToggle: _query.Length == 0);
             else
@@ -321,9 +320,10 @@ internal sealed class ProcessSlot(ProcessProfile profile) : INotifyPropertyChang
 {
     private static readonly PropertyChangedEventArgs AllProperties = new(null);
     private static readonly PropertyChangedEventArgs ProfileProperty = new(nameof(Profile));
+    private static readonly PropertyChangedEventArgs SparkProperty = new(nameof(Spark));
 
     private ProcessUsage? _process;
-    private ImmutableList<HistoryPoint>? _history;
+    private ImmutableArray<double?> _history;
     private ProcessTotals? _totals;
     private ProcessBranch? _branch;
     private double _peak;
@@ -348,50 +348,50 @@ internal sealed class ProcessSlot(ProcessProfile profile) : INotifyPropertyChang
         ? Display.Io(totals.ReadPerSecond, totals.WrittenPerSecond)
         : Display.Io(_process?.ReadPerSecond, _process?.WrittenPerSecond));
     public string Threads => Display.Count(_process?.ThreadCount);
-    public SparkSeries? Spark => _history is null || _process?.CpuPercent is null ? null : new(_history, _peak);
+    public SparkSeries? Spark => _history.IsDefaultOrEmpty || _process?.CpuPercent is null ? null : new(_history, _peak);
 
-    public void Set(ProcessUsage process, ImmutableList<HistoryPoint>? history, double peak)
+    public void Set(ProcessUsage process, ImmutableArray<double?> history, double peak)
     {
         var wasInTree = _branch?.IsInTree == true;
-        var processChanged = _process != process;
-        if (!processChanged && ReferenceEquals(_history, history) && _peak == peak && !wasInTree)
+        var cellsChanged = _process != process || wasInTree;
+        if (!cellsChanged && _history == history && _peak == peak)
             return;
 
-        if (processChanged || wasInTree)
+        if (cellsChanged)
             Opacity = RowOpacity(process.CpuPercent, process.ReadPerSecond, process.WrittenPerSecond);
         if (wasInTree)
         {
             Branch.Set(default);
             _totals = null;
         }
-        Update(process, history, peak);
+        Update(process, history, peak, cellsChanged);
     }
 
-    public void Set(ProcessTreeRow row, ImmutableList<HistoryPoint>? history, double peak, bool canToggle)
+    public void Set(ProcessTreeRow row, ImmutableArray<double?> history, double peak, bool canToggle)
     {
         var branch = new ProcessBranchState(row.Depth, row.HasChildren, canToggle, row.IsCollapsed ? row.DescendantCount : 0);
         var totals = row.IsCollapsed ? row.Totals : (ProcessTotals?)null;
         if (row.IsCollapsed)
-            history = null;
+            history = default;
         var process = row.Process;
         var opacity = row.ShownForContext ? .45 : RowOpacity(totals?.CpuPercent ?? process.CpuPercent,
             totals?.ReadPerSecond ?? process.ReadPerSecond, totals?.WrittenPerSecond ?? process.WrittenPerSecond);
-        if (_process == process && ReferenceEquals(_history, history) && _peak == peak &&
-            Branch.State == branch && _totals == totals && Opacity == opacity)
+        var cellsChanged = _process != process || Branch.State != branch || _totals != totals || Opacity != opacity;
+        if (!cellsChanged && _history == history && _peak == peak)
             return;
 
         Branch.Set(branch);
         _totals = totals;
         Opacity = opacity;
-        Update(process, history, peak);
+        Update(process, history, peak, cellsChanged);
     }
 
-    private void Update(ProcessUsage process, ImmutableList<HistoryPoint>? history, double peak)
+    private void Update(ProcessUsage process, ImmutableArray<double?> history, double peak, bool cellsChanged)
     {
         _process = process;
         _history = history;
         _peak = peak;
-        PropertyChanged?.Invoke(this, AllProperties);
+        PropertyChanged?.Invoke(this, cellsChanged ? AllProperties : SparkProperty);
     }
 
     private static double RowOpacity(double? cpuPercent, double? read, double? written) =>
@@ -409,6 +409,8 @@ internal readonly record struct ProcessBranchState(int? Depth, bool HasChildren,
 internal sealed class ProcessBranch : INotifyPropertyChanged
 {
     private static readonly PropertyChangedEventArgs AllProperties = new(null);
+    private static readonly Geometry ExpandedArrow = Geometry.Parse("M0,0 L8,0 4,5 Z");
+    private static readonly Geometry CollapsedArrow = Geometry.Parse("M0,0 L5,4 0,8 Z");
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public ProcessBranchState State { get; private set; }
@@ -418,7 +420,8 @@ internal sealed class ProcessBranch : INotifyPropertyChanged
     public bool CanToggle => State.CanToggle;
     public int HiddenChildren => State.HiddenChildren;
     public bool IsCollapsed => HiddenChildren > 0;
-    public string Disclosure => IsCollapsed ? "▸" : "▾";
+    // Draw the arrow directly so it never needs a system font just for this glyph.
+    public Geometry Disclosure => IsCollapsed ? CollapsedArrow : ExpandedArrow;
     public string DisclosureLabel => IsCollapsed ? "Expand child processes" : "Collapse child processes";
     public string? CollapsedCount => IsCollapsed ? $"+{HiddenChildren:N0}" : null;
 

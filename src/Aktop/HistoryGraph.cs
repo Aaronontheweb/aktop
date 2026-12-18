@@ -9,7 +9,7 @@ namespace Aktop;
 
 internal enum HistoryStyle { Cpu, Memory, Network, Disk, Spark }
 
-internal sealed record SparkSeries(IReadOnlyList<HistoryPoint> Points, double Max);
+internal sealed record SparkSeries(ImmutableArray<double?> Points, double Max);
 
 internal sealed class HistoryGraph : HoverGraph, ICustomHitTest
 {
@@ -96,7 +96,7 @@ internal sealed class HistoryGraph : HoverGraph, ICustomHitTest
         if (Kind == HistoryStyle.Spark)
         {
             if (Spark is { } spark)
-                Draw(context, spark.Points, area, baseline, -(area.Height - 2) / spark.Max, SparkFill, SparkLine, byIndex: true);
+                DrawSpark(context, spark, area, baseline);
             return;
         }
 
@@ -152,7 +152,7 @@ internal sealed class HistoryGraph : HoverGraph, ICustomHitTest
     }
 
     private void Draw(DrawingContext context, IReadOnlyList<HistoryPoint> points, Rect area,
-        double baseline, double scale, IBrush fill, Pen? pen = null, bool byIndex = false)
+        double baseline, double scale, IBrush fill, Pen? pen = null)
     {
         Span<Point> path = stackalloc Point[points.Count];
         var count = 0;
@@ -166,12 +166,30 @@ internal sealed class HistoryGraph : HoverGraph, ICustomHitTest
                 continue;
             }
 
-            var x = byIndex
-                ? area.Width * i / Math.Max(1, points.Count - 1)
-                : X(sample.Timestamp, _now, area.Width);
+            var x = X(sample.Timestamp, _now, area.Width);
             path[count++] = new Point(x, Math.Clamp(baseline + value * scale, 0, area.Bottom));
         }
         DrawArea(context, path[..count], baseline, fill, pen);
+    }
+
+    private static void DrawSpark(DrawingContext context, SparkSeries spark, Rect area, double baseline)
+    {
+        var points = spark.Points.AsSpan();
+        Span<Point> path = stackalloc Point[points.Length];
+        var count = 0;
+        var step = area.Width / Math.Max(1, points.Length - 1);
+        var scale = -(area.Height - 2) / spark.Max;
+        for (var i = 0; i < points.Length; i++)
+        {
+            if (points[i] is not { } value)
+            {
+                DrawArea(context, path[..count], baseline, SparkFill, SparkLine);
+                count = 0;
+                continue;
+            }
+            path[count++] = new Point(i * step, Math.Clamp(baseline + value * scale, 0, area.Bottom));
+        }
+        DrawArea(context, path[..count], baseline, SparkFill, SparkLine);
     }
 
     internal static double X(long timestamp, long now, double width) =>
