@@ -53,7 +53,9 @@ internal interface IVolumeReader
 internal interface IProcessReader
 {
     ImmutableArray<int> ListProcesses();
-    ProcessReadResult ReadProcess(int pid, bool includeCommandLine = false);
+
+    // Owner and CommandLine are filled when available only if includeIdentity is true.
+    ProcessReadResult ReadProcess(int pid, bool includeIdentity = false);
 }
 
 // The compiler checks that each result switch handles both a reading and a gone item.
@@ -182,6 +184,6 @@ internal sealed class UnavailableReaders
     public VolumeReadResult ReadVolume(string id) =>
         new VolumeCounters(default, null, null, null, null, null, null, null);
     public ImmutableArray<int> ListProcesses() => [];
-    public ProcessReadResult ReadProcess(int pid, bool includeCommandLine = false) =>
+    public ProcessReadResult ReadProcess(int pid, bool includeIdentity = false) =>
         new ProcessCounters(default, null, null, null, null, null, null, null, null);
 }

@@ -96,7 +96,7 @@ public sealed class MacOSLiveSpecs(ITestOutputHelper output)
         var reader = ReaderSet.Select().Processes;
         Assert.Contains(1, reader.ListProcesses());
 
-        var launchd = ReadPresent(reader, 1);
+        var launchd = ReadPresent(reader, 1, includeIdentity: true);
         Assert.Equal("launchd", launchd.Name);
         Assert.Equal("root", launchd.Owner);
         output.WriteLine($"launchd memory bytes = {launchd.MemoryBytes?.ToString() ?? "n/a"}, " +
@@ -104,8 +104,8 @@ public sealed class MacOSLiveSpecs(ITestOutputHelper output)
             $"read bytes = {launchd.ReadBytes?.ToString() ?? "n/a"}, written bytes = {launchd.WrittenBytes?.ToString() ?? "n/a"}");
     }
 
-    private static ProcessCounters ReadPresent(IProcessReader reader, int pid) =>
-        Assert.IsType<ProcessCounters>(reader.ReadProcess(pid) switch
+    private static ProcessCounters ReadPresent(IProcessReader reader, int pid, bool includeIdentity = false) =>
+        Assert.IsType<ProcessCounters>(reader.ReadProcess(pid, includeIdentity) switch
         {
             ProcessCounters reading => reading,
             Gone => null

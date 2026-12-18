@@ -36,7 +36,7 @@ internal sealed partial class WindowsProcessReader : IProcessReader
 
     public ImmutableArray<int> ListProcesses() => GetSnapshot().Processes.Keys.ToImmutableArray();
 
-    public ProcessReadResult ReadProcess(int pid, bool includeCommandLine = false)
+    public ProcessReadResult ReadProcess(int pid, bool includeIdentity = false)
     {
         var snapshot = GetSnapshot();
         if (!snapshot.Processes.TryGetValue(pid, out var entry))
@@ -44,9 +44,9 @@ internal sealed partial class WindowsProcessReader : IProcessReader
 
         var info = entry.Info;
         return new ProcessCounters(snapshot.Timestamp, new DateTimeOffset(DateTime.FromFileTimeUtc(info.CreateTime)),
-            info.Name, entry.Owner.Value, info.ThreadCount, info.CpuTime, info.WorkingSetSize,
+            info.Name, includeIdentity ? entry.Owner.Value : null, info.ThreadCount, info.CpuTime, info.WorkingSetSize,
             info.ReadBytes, info.WrittenBytes,
-            includeCommandLine ? ReadCommandLine(pid, info.CreateTime) : null, info.ParentPid);
+            includeIdentity ? ReadCommandLine(pid, info.CreateTime) : null, info.ParentPid);
     }
 
     private Snapshot GetSnapshot()

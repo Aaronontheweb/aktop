@@ -83,6 +83,10 @@ After the changes, the UI accounted for a larger share of a smaller full-window 
 
 The final minimized sample used 4.87% of one core. Of that, 2.80 points were kernel time on .NET worker threads. The full-window run used 1.33 points more in the app, plus 0.27 points in Xvfb. The full-window result remains above the low-single-digit target in this software-rendered test.
 
+A later profile with about 370 real processes attributed 20% of CPU samples to the Linux kernel formatting procfs files. The process sampler now reads the owner and command line on its first poll and when the process name changes. It carries those values forward on subsequent polls. On Linux this saves the longest of the three procfs reads, `/proc/<pid>/status`, on every steady poll. macOS also skips the username lookup on those polls.
+
+Four paired runs of `dev` and this change, side by side on about 327 real processes, measured **7.33% → 6.22%** of one core on average, and the change was lower in every round. A perf profile of both builds put the drop in kernel time on the worker threads at **1.54% → 1.34%** of one core, with no total change in that single 60-second sample. The saving is somewhere between those two figures.
+
 Further Linux reader work could test reuse of procfs descriptors. It would need a descriptor budget and explicit checks for process exit and PID reuse. Polling processes less often would cut reader and scheduler work at the cost of slower updates and lower-resolution sparklines. Replacing per-process actors with a shared sampling actor would change failure isolation and timer ownership. That is outside the teaching design. A hardware-accelerated desktop run would establish the rendering cost for that environment before further graphics changes.
 
 ## Verification

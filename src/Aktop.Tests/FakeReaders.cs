@@ -33,9 +33,11 @@ internal sealed class FakeReaders : IPlatformReader, ICpuReader, IMemoryReader, 
     public ImmutableArray<string> ListVolumes() => VolumeList();
     public VolumeReadResult ReadVolume(string id) => Volume(id);
     public ImmutableArray<int> ListProcesses() => ProcessList();
-    public ProcessReadResult ReadProcess(int pid, bool includeCommandLine = false) => Process(pid) switch
+    public ProcessReadResult ReadProcess(int pid, bool includeIdentity = false) => Process(pid) switch
     {
-        ProcessCounters reading => includeCommandLine ? reading with { CommandLine = CommandLine(pid) } : reading,
+        ProcessCounters reading => includeIdentity
+            ? reading with { CommandLine = CommandLine(pid) }
+            : reading with { Owner = null, CommandLine = null },
         Gone gone => gone
     };
 

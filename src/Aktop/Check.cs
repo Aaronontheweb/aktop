@@ -154,7 +154,7 @@ internal static class Check
             var processes = new Dictionary<int, ProcessCounters>();
             foreach (var pid in readers.Processes.ListProcesses())
             {
-                ProcessCounters? process = readers.Processes.ReadProcess(pid) switch
+                ProcessCounters? process = readers.Processes.ReadProcess(pid, includeIdentity: true) switch
                 {
                     ProcessCounters reading => reading,
                     Gone => null

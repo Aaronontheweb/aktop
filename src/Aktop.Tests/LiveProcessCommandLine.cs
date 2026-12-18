@@ -9,22 +9,18 @@ internal static class LiveProcessCommandLine
     {
         var reader = ReaderSet.Select().Processes;
         var current = Assert.IsType<ProcessCounters>(
-            Read(reader, Environment.ProcessId, includeCommandLine: true));
+            Read(reader, Environment.ProcessId, includeIdentity: true));
         Assert.False(string.IsNullOrWhiteSpace(current.CommandLine));
-        Assert.Null(Read(reader, Environment.ProcessId, includeCommandLine: false)?.CommandLine);
+        Assert.Null(Assert.IsType<ProcessCounters>(Read(reader, Environment.ProcessId, includeIdentity: false)).CommandLine);
 
         foreach (var pid in reader.ListProcesses().Where(pid => pid != Environment.ProcessId).Prepend(systemPid).Distinct())
         {
-            if (Read(reader, pid, includeCommandLine: false) is not { } other)
+            if (Read(reader, pid, includeIdentity: true) is not { } other)
                 continue;
 
             // Windows normally omits the owner of PID 4, which runs as SYSTEM.
             var owner = other.Owner ?? (OperatingSystem.IsWindows() && pid == 4 ? @"NT AUTHORITY\SYSTEM" : null);
             if (owner is null || string.Equals(owner, current.Owner, StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            other = Read(reader, pid, includeCommandLine: true);
-            if (other is null)
                 continue;
 
             output.WriteLine($"PID {pid} ({owner}), command line readable = {other.CommandLine is not null}.");
@@ -34,8 +30,8 @@ internal static class LiveProcessCommandLine
         output.WriteLine("No running process with a different identifiable owner was found.");
     }
 
-    private static ProcessCounters? Read(IProcessReader reader, int pid, bool includeCommandLine) =>
-        reader.ReadProcess(pid, includeCommandLine) switch
+    private static ProcessCounters? Read(IProcessReader reader, int pid, bool includeIdentity) =>
+        reader.ReadProcess(pid, includeIdentity) switch
         {
             ProcessCounters reading => reading,
             Gone => null
