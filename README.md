@@ -79,6 +79,40 @@ open out/aktop.app
 
 Regenerate the platform icons after editing the artwork in `assets/icon/` by running `scripts/build-icons.py` with `rsvg-convert` and Python Pillow installed.
 
+## Native AOT vs JIT
+
+Run this from the repo on a quiet desktop with PowerShell 7, the .NET SDK from `global.json`, and the Native AOT toolchain listed above.
+
+```shell
+pwsh scripts/measure-startup.ps1
+```
+
+The script publishes three builds for the host architecture. The framework-dependent JIT build uses the installed .NET runtime. The self-contained JIT build ships the runtime without trimming. Native AOT uses the same publish settings as CI. The script rotates the build order over seven runs per build. Use `-Runs` to change the sample count. Leave the window visible and avoid interacting with it during the run. Linux uses the current `DISPLAY`. CI runs Linux under Xvfb and uploads one table per target. CI runners are shared machines, so expect timing and memory to vary with host load, graphics backend, and the processes the dashboard monitors.
+
+- **Publish** is the uncompressed folder size after debug symbols are removed.
+- **Without native graphics libraries** subtracts Skia, HarfBuzz, Avalonia Native, and ANGLE. The self-contained build still counts the .NET runtime and its native files.
+- **First data frame** is the median time from OS process start through the Avalonia compositor drawing a dashboard frame with live data.
+- **Working set at first frame** and **working set at 30 s** are median resident process memory at those points. The 30-second interval starts at process launch.
+
+The script saves the table at `artifacts/measure/<rid>/<run>/results.md`.
+
+Measured in December 2026. `linux-x64` ran on a quiet KVM VM (8 vCPUs, software rendering, Xvfb) watching about 340 processes. The other targets ran on GitHub's shared runners. "First data frame" includes waiting for the CPU sampler's second reading, so about 2 s is the floor for every build. The window itself appears in about 0.3 s.
+
+| Target | Build | Publish (MiB) | Without native graphics libraries (MiB) | First data frame (ms) | Working set at first frame (MiB) | Working set at 30 s (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| linux-x64 | JIT, framework-dependent | 29.4 | 16.1 | 3,446 | 211 | 237 |
+| linux-x64 | JIT, self-contained | 109.7 | 96.3 | 3,466 | 212 | 238 |
+| linux-x64 | Native AOT | 39.1 | 25.8 | 2,263 | 151 | 165 |
+| win-x64 | JIT, framework-dependent | 35.1 | 17.2 | 3,757 | 155 | 197 |
+| win-x64 | JIT, self-contained | 118.2 | 100.2 | 3,833 | 156 | 198 |
+| win-x64 | Native AOT | 43.0 | 25.0 | 2,282 | 96 | 141 |
+| osx-arm64 | JIT, framework-dependent | 35.4 | 16.1 | 3,063 | 193 | 222 |
+| osx-arm64 | JIT, self-contained | 120.9 | 101.6 | 3,458 | 194 | 222 |
+| osx-arm64 | Native AOT | 40.2 | 20.9 | 2,932 | 127 | 139 |
+| osx-x64 | JIT, framework-dependent | 35.4 | 16.1 | 3,651 | 118 | 136 |
+| osx-x64 | JIT, self-contained | 114.7 | 95.4 | 4,326 | 118 | 137 |
+| osx-x64 | Native AOT | 41.6 | 22.3 | 2,118 | 73 | 90 |
+
 ## How the actors are organized
 
 ```mermaid
