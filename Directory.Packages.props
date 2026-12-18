@@ -3,7 +3,7 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <!-- Nuget package versions -->
     <AvaloniaVersion>12.2.2</AvaloniaVersion>
-    <AkkaVersion>1.6.0-beta10</AkkaVersion>
+    <AkkaVersion>1.6.0-beta9</AkkaVersion>
     <!-- xunit v3 3.x: Akka.Hosting.TestKit 1.6 is built against xunit.v3.extensibility.core 3.2.2. -->
     <XunitVersion>3.2.2</XunitVersion>
     <XunitRunnerVersion>3.1.5</XunitRunnerVersion>
