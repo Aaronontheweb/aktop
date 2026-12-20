@@ -27,12 +27,6 @@ internal sealed class CoreHistoryGraph : HoverGraph
     private static readonly Typeface Font = new(MainWindow.Archivo);
     private static readonly Color[] Ramp = BuildRamp();
     private static readonly IBrush[] Heat = Ramp.Select(color => new SolidColorBrush(color)).ToArray();
-    private static readonly GradientStops LaneStops =
-        [
-            new(Color.Parse("#3a2a33"), 0), new(Color.Parse("#6f3439"), .2),
-            new(Color.Parse("#b5453b"), .45), new(Color.Parse("#e8663f"), .68),
-            new(Color.Parse("#ffab73"), .86), new(Color.Parse("#ffe9cb"), 1)
-        ];
 
     private ImmutableArray<CpuPoint> _history = [];
     private ImmutableArray<CoreUsage> _cores = [];
@@ -41,13 +35,24 @@ internal sealed class CoreHistoryGraph : HoverGraph
     private double[,] _samples = new double[0, 0];
     private WriteableBitmap? _bitmap;
     private long _now;
-    private IBrush? _laneFill;
     private int _rowHeight;
     private int _budget;
     private bool _narrow;
     private double _nowWidth;
 
     public CoreHistoryGraph() => RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.None);
+
+    // Avalonia subscribes the brush to its stops, so keep both local to this graph.
+    internal LinearGradientBrush LaneFill { get; } = new()
+    {
+        EndPoint = new RelativePoint(0, 0, RelativeUnit.Absolute),
+        GradientStops =
+        [
+            new(Color.Parse("#3a2a33"), 0), new(Color.Parse("#6f3439"), .2),
+            new(Color.Parse("#b5453b"), .45), new(Color.Parse("#e8663f"), .68),
+            new(Color.Parse("#ffab73"), .86), new(Color.Parse("#ffe9cb"), 1)
+        ]
+    };
 
     internal CoreView Mode { get; private set; }
     internal int Fold { get; private set; } = 1;
@@ -119,13 +124,12 @@ internal sealed class CoreHistoryGraph : HoverGraph
             Fold *= 2;
         } while (true);
 
-        _rowHeight = rows == 0 ? 0 : Math.Min(34, (budget - gaps) / rows);
-        _laneFill = new LinearGradientBrush
+        var rowHeight = rows == 0 ? 0 : Math.Min(34, (budget - gaps) / rows);
+        if (_rowHeight != rowHeight)
         {
-            StartPoint = new RelativePoint(0, Math.Max(0, _rowHeight - 2), RelativeUnit.Absolute),
-            EndPoint = new RelativePoint(0, 0, RelativeUnit.Absolute),
-            GradientStops = LaneStops
-        };
+            _rowHeight = rowHeight;
+            LaneFill.StartPoint = new RelativePoint(0, Math.Max(0, _rowHeight - 2), RelativeUnit.Absolute);
+        }
         Mode = _rowHeight >= 14 ? CoreView.Graphs : Fold > 1 ? CoreView.Folded : CoreView.HeatMap;
         var y = 0;
         var coreRows = new List<CoreRow>(rows);
@@ -241,14 +245,14 @@ internal sealed class CoreHistoryGraph : HoverGraph
             var sample = _samples[i, column];
             if (sample == 0)
             {
-                HistoryGraph.DrawArea(context, points[..length], h, _laneFill!);
+                HistoryGraph.DrawArea(context, points[..length], h, LaneFill);
                 length = 0;
                 continue;
             }
             points[length++] = new Point(field.Width * column / (Columns - 1),
                 h * (1 - Math.Clamp((sample - 1) / 100, 0, 1)));
         }
-        HistoryGraph.DrawArea(context, points[..length], h, _laneFill!);
+        HistoryGraph.DrawArea(context, points[..length], h, LaneFill);
     }
 
     private WriteableBitmap MakeHeatMap()

@@ -422,6 +422,23 @@ public sealed partial class DashboardWindowSpecs
     }
 
     [AvaloniaFact]
+    public void Per_core_lanes_reuse_their_gradient_across_samples_and_resizes()
+    {
+        var graph = new CoreHistoryGraph();
+        graph.Configure(20, false, 248);
+        graph.SetHistory(new DashboardFrame { Cpu = new CpuUsage(30, 25, 5, [new("0", 30)]) });
+        var fill = graph.LaneFill;
+        Assert.Equal(new RelativePoint(0, 18, RelativeUnit.Absolute), fill.StartPoint);
+
+        graph.SetHistory(new DashboardFrame { Cpu = new CpuUsage(50, 45, 5, [new("0", 50)]) });
+        Assert.Same(fill, graph.LaneFill);
+
+        graph.Configure(30, false, 248);
+        Assert.Same(fill, graph.LaneFill);
+        Assert.Equal(new RelativePoint(0, 28, RelativeUnit.Absolute), fill.StartPoint);
+    }
+
+    [AvaloniaFact]
     public void Per_core_lanes_follow_row_height_and_switch_to_folded_heat_rows()
     {
         var window = Open();
