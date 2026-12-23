@@ -1,3 +1,7 @@
+#### 0.1.1 December 20 2026 ####
+
+* Fixed memory growth while aktop runs. The per-core CPU graphs now reuse one gradient brush instead of creating a new one for every sample, so memory stays flat instead of climbing over time. (#73)
+
 #### 0.1.0 December 18 2026 ####
 
 The first release of aktop, a desktop system monitor for Windows, macOS and Linux built with Avalonia and Akka.NET 1.6.
