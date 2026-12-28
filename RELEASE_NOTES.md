@@ -1,3 +1,8 @@
+#### 0.1.2 December 28 2026 ####
+
+* Updated Akka.NET and Akka.Hosting to 1.6.0-rc.1 for the Native AOT desktop builds. (#75)
+* Made the sampling and Avalonia rendering code easier to follow. The dashboard continues collecting samples while the window is busy or minimized. (#76)
+
 #### 0.1.1 December 20 2026 ####
 
 * Fixed memory growth while aktop runs. The per-core CPU graphs now reuse one gradient brush instead of creating a new one for every sample, so memory stays flat instead of climbing over time. (#73)
