@@ -71,7 +71,16 @@ internal sealed partial class MainWindow : Window, IDashboardView
         if (_previous is null || !_previous.Battery.Equals(frame.Battery))
             ShowBattery(frame.Battery);
         ProcessPanel.Apply(frame);
+        UpdateCpu(frame);
+        UpdateMemory(frame);
+        UpdateNetwork(frame);
+        UpdateDisks(frame);
+        _previous = frame;
+        _startupProbe?.AfterApply(this, frame);
+    }
 
+    private void UpdateCpu(DashboardFrame frame)
+    {
         if (_previous is null || _previous.CpuMegahertz != frame.CpuMegahertz)
             CpuClock.Text = Display.Gigahertz(frame.CpuMegahertz);
 
@@ -105,7 +114,10 @@ internal sealed partial class MainWindow : Window, IDashboardView
             HotCores.Text = cores.IsEmpty ? "" : $"{cores.Count(core => core.Percent > 90)} of {cores.Length} above 90%";
             CpuGraph.SetCpuHistory(frame.Timestamp, frame.CpuHistory);
         }
+    }
 
+    private void UpdateMemory(DashboardFrame frame)
+    {
         if (_previous is null || _previous.Memory != frame.Memory || _previous.MemoryHistory != frame.MemoryHistory)
         {
             var memory = frame.Memory;
@@ -132,7 +144,10 @@ internal sealed partial class MainWindow : Window, IDashboardView
                 frame.MemoryHistory.Select(p => new HistoryPoint(p.Timestamp, p.Value + cache)).ToArray(),
                 memory?.TotalBytes ?? 1);
         }
+    }
 
+    private void UpdateNetwork(DashboardFrame frame)
+    {
         if (_previous is null || _previous.ReceivedHistory != frame.ReceivedHistory || _previous.SentHistory != frame.SentHistory)
             _networkScale = SetTraffic(NetworkGraph, NetworkPeak, frame.Timestamp, frame.ReceivedHistory, frame.SentHistory);
 
@@ -142,7 +157,10 @@ internal sealed partial class MainWindow : Window, IDashboardView
                 row.IsLoopback ? $"{row.Id} (loopback)" : row.Id, Display.RateNumber(row.ReceivedPerSecond, _networkScale),
                 Display.RateNumber(row.SentPerSecond, _networkScale), Display.Count(row.Errors), Display.Count(row.Drops))).ToArray();
         }
+    }
 
+    private void UpdateDisks(DashboardFrame frame)
+    {
         if (_previous is null || _previous.DiskHistory != frame.DiskHistory)
             _diskScale = SetTraffic(DiskGraph, DiskPeak, frame.Timestamp,
                 frame.DiskHistory.Select(p => new HistoryPoint(p.Timestamp, p.Read)).ToArray(),
@@ -150,8 +168,6 @@ internal sealed partial class MainWindow : Window, IDashboardView
 
         if (_previous is null || !ReferenceEquals(_previous.Volumes, frame.Volumes) || _previous.DiskHistory != frame.DiskHistory)
             ApplyVolumes(frame.Volumes);
-        _previous = frame;
-        _startupProbe?.AfterApply(this, frame);
     }
 
     public void ShowError(string message) => Footer.Text = $"Monitoring failed. {message}";

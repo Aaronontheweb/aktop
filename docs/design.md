@@ -95,11 +95,11 @@ The dashboard switches behaviour with `Become`, because what it does with a mess
 | Behaviour | Draw tick | Ack | Window minimized | Window restored |
 |---|---|---|---|---|
 | Waiting for window | ignore | ignore | ignore | ignore |
-| Showing | send a frame if anything changed, then await its ack | ignore (stale) | stop the draw timer, go hidden | ignore |
-| Awaiting ack | ignore | the matching ack returns to showing | stop the draw timer, go hidden | ignore |
+| ReadyToDraw | send a frame if anything changed, then await its ack | ignore (stale) | stop the draw timer, go hidden | ignore |
+| AwaitingFrameApplied | ignore | the matching ack returns to ReadyToDraw | stop the draw timer, go hidden | ignore |
 | Hidden | none: the timer is stopped | ignore | ignore | redraw now, restart the timer |
 
-Every behaviour records readings and stopped samplers, so history keeps growing while the window is busy or minimized. A `WindowReady` from a restarted window actor starts the showing state again, since the frame it was applying is lost.
+Every behaviour records readings and stopped samplers, so history keeps growing while the window is busy or minimized. A `WindowReady` from a restarted window actor returns to ReadyToDraw when visible, since the frame it was applying is lost.
 
 Each behaviour is one exhaustive switch over the closed `DashboardMessage` hierarchy, so a new message fails the build until every behaviour handles it. The state itself (latest readings, history, frame numbers) lives in `DashboardState`, an immutable record the actor replaces on each change. Tests drive it with plain timestamps, without an actor system.
 
