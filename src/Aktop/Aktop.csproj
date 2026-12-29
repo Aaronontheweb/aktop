@@ -17,7 +17,6 @@
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
-    <RuntimeHostConfigurationOption Include="Akka.DynamicTypeLoading" Value="false" Trim="true" />
     <InternalsVisibleTo Include="Aktop.Tests" />
     <AvaloniaResource Include="Fonts/*.ttf" />
     <AvaloniaResource Include="../../assets/icon/png/aktop-256.png" Link="Assets/aktop-256.png" />
